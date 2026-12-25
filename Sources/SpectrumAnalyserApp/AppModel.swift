@@ -125,7 +125,7 @@ final class AppModel {
         self.options = options
         engine = eq_create()!
         for l in BandLayout.allCases {
-            for (i, f) in l.frequencies.enumerated() { eq_define_filter(engine, Int32(l.firstFilter + i), f, l.q) }
+            for (i, f) in l.filterFrequencies.enumerated() { eq_define_filter(engine, Int32(l.firstFilter + i), f, l.q) }
         }
         eq_prepare(engine, 48000)
         if options.usesSavedSettings, let data = UserDefaults.standard.data(forKey: Self.settingsKey),
@@ -355,7 +355,7 @@ final class AppModel {
                           : FrequencyAxis.points(Self.responsePoints).map(fit.responseDB)
         headroom = autoLevel ? max(0, response.max()!) : 0
         for l in BandLayout.allCases {
-            for i in 0..<l.rawValue {
+            for i in l.filterFrequencies.indices {
                 eq_set_filter_gain(engine, Int32(l.firstFilter + i), l == layout ? Float(fit.filterGains[i]) : 0)
             }
         }

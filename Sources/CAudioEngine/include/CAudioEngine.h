@@ -15,7 +15,7 @@ extern "C" {
 
 /// Most filters the engine can run. The app keeps every band layout loaded at once, so that
 /// changing layout is a cross-fade rather than a rebuild.
-#define EQ_MAX_FILTERS 48
+#define EQ_MAX_FILTERS 96
 
 typedef struct eq_engine eq_engine;
 

@@ -6,7 +6,7 @@ final class EngineTests: XCTestCase {
     private func engine(_ rate: Double = 48000) -> OpaquePointer {
         let e = eq_create()!
         for l in BandLayout.allCases {
-            for (i, f) in l.frequencies.enumerated() { eq_define_filter(e, Int32(l.firstFilter + i), f, l.q) }
+            for (i, f) in l.filterFrequencies.enumerated() { eq_define_filter(e, Int32(l.firstFilter + i), f, l.q) }
         }
         eq_set_output_enabled(e, true)
         eq_prepare(e, rate)
@@ -64,27 +64,98 @@ final class EngineTests: XCTestCase {
         for i in 110_000..<x.count { XCTAssertEqual(l[i], x[i - d]) }
     }
 
-    func testSlidersAreWhatYouGet() {
+    func testResponsePassesThroughTargets() {
         for rate in [44100.0, 48000, 96000] {
             for layout in BandLayout.allCases {
                 let shapes: [[Double]] = [
                     layout.frequencies.map { _ in 6 },
                     layout.frequencies.indices.map { 8 * sin(Double($0) * 0.7) },
                     layout.frequencies.indices.map { $0 == layout.rawValue / 2 ? 12 : 0 },
+                    layout.frequencies.indices.map { $0 % 2 == 0 ? 12 : -12 },
                 ]
                 for s in shapes {
                     let fit = EqualiserFit(layout: layout, sliders: s, sampleRate: rate)
-                    for (f, want) in zip(layout.frequencies, s) where f < rate * 0.45 {
-                        XCTAssertEqual(fit.responseDB(at: f), want, accuracy: 0.25, "\(layout) \(rate) \(f)")
+                    for (f, want) in zip(layout.frequencies, fit.targets) where f < rate * 0.45 {
+                        XCTAssertEqual(fit.responseDB(at: f), want, accuracy: 0.05, "\(layout) \(rate) \(f)")
                     }
                 }
             }
         }
     }
 
+    /// Two raised sliders with one left at 0 between them make one broad hump, not two spikes.
+    func testRaisedSlidersCarryAcrossAnUntouchedOne() {
+        var s = [Double](repeating: 0, count: 31)
+        s[14] = 11.3; s[16] = 12                                  // 500 and 800 Hz, 630 untouched
+        let fit = EqualiserFit(layout: .thirtyOne, sliders: s, sampleRate: 48000)
+        for f in stride(from: 500.0, through: 800, by: 5) {
+            XCTAssertEqual(fit.responseDB(at: f), 11.7, accuracy: 0.8, "\(f) Hz")
+        }
+        XCTAssertEqual(fit.responseDB(at: 400), 5.7, accuracy: 0.3)
+        XCTAssertEqual(fit.responseDB(at: 1000), 6, accuracy: 0.3)
+        for f in [100.0, 200, 250, 1600, 2000, 8000] { XCTAssertEqual(fit.responseDB(at: f), 0, accuracy: 0.6, "\(f) Hz") }
+        print("500/800:", BandLayout.thirtyOne.frequencies[10...20].map { "\(Int($0)):" + String(format: "%.1f", fit.responseDB(at: $0)) }.joined(separator: " "))
+    }
+
+    /// Neighbouring sliders at nearly the same height give a flat top with no sag between them.
+    func testNoSagBetweenNeighbours() {
+        for layout in BandLayout.allCases {
+            let f = layout.frequencies
+            for start in 0..<(f.count - 2) {
+                var s = [Double](repeating: 0, count: f.count)
+                s[start] = 11.9; s[start + 1] = 12; s[start + 2] = 11.8
+                let fit = EqualiserFit(layout: layout, sliders: s, sampleRate: 48000)
+                let top = (0...60).map { fit.responseDB(at: f[start] * pow(f[start + 2] / f[start], Double($0) / 60)) }
+                XCTAssertGreaterThan(top.min()!, 11.7, "\(layout) from \(f[start])")
+                XCTAssertLessThan(top.max()!, 12.15, "\(layout) from \(f[start])")
+            }
+        }
+    }
+
+    func testFittingIsQuickEnoughToDrag() {
+        let s = (0..<31).map { 8 * sin(Double($0)) }
+        _ = EqualiserFit(layout: .thirtyOne, sliders: s, sampleRate: 48000)
+        let t = Date()
+        for _ in 0..<20 {
+            let fit = EqualiserFit(layout: .thirtyOne, sliders: s, sampleRate: 48000)
+            _ = FrequencyAxis.points(361).map(fit.responseDB)
+        }
+        let ms = Date().timeIntervalSince(t) * 50
+        print("One slider step takes \(String(format: "%.1f", ms)) ms")
+        XCTAssertLessThan(ms, 8)
+    }
+
+    func testBlendKeepsWhatTheSlidersShow() {
+        // Level and evenly sloping sliders are untouched.
+        let slope = (0..<10).map { Double($0) - 4 }
+        for (a, b) in zip(EqualiserFit.blend(slope), slope) { XCTAssertEqual(a, b, accuracy: 0.51) }
+        XCTAssertEqual(EqualiserFit.blend([Double](repeating: 6, count: 10)), [Double](repeating: 6, count: 10))
+        // Presets stay close to their sliders in both layouts.
+        for p in Preset.builtIn { for l in BandLayout.allCases {
+            let s = p.gains(for: l), worst = zip(EqualiserFit.blend(s), s).map { abs($0 - $1) }.max()!
+            print(p.name, l.rawValue, String(format: "%.2f", worst))
+            XCTAssertLessThanOrEqual(worst, 2.5, p.name)
+        } }
+    }
+
+    /// Raising a slider must never lower the sound there or make it jump, and full travel is always reached.
+    func testBlendIsSmoothAndNeverBackwards() {
+        for near in [[12.0, 12], [-12, -12], [12, -12], [5, 0], [0, -7], [0, 0]] {
+            var last: Double?
+            for step in -120...120 {
+                let v = EqualiserFit.blend([0, near[0], Double(step) / 10, near[1], 0])[2]
+                if let last { XCTAssertGreaterThanOrEqual(v, last - 1e-9); XCTAssertLessThan(v - last, 0.25) }
+                last = v
+                XCTAssertLessThanOrEqual(abs(v), 12 + 1e-9)
+                if step == -120 { XCTAssertEqual(v, -12, accuracy: 1e-9) }
+                if step == 120 { XCTAssertEqual(v, 12, accuracy: 1e-9) }
+            }
+        }
+    }
+
     /// Equal sliders should give a nearly level response, right up to the top of the range.
     func testLevelSlidersGiveLevelResponse() {
-        for (layout, top, sag) in [(BandLayout.ten, 16000.0, 1.5), (.thirtyOne, 20000, 1.0)] {
+        for (layout, top, sag) in [(BandLayout.ten, 16000.0, 0.3), (.thirtyOne, 20000, 0.3)] {
             let fit = EqualiserFit(layout: layout, sliders: layout.frequencies.map { _ in 6 }, sampleRate: 48000)
             for f in FrequencyAxis.points(400) where f > layout.frequencies[0] && f < top {
                 XCTAssertEqual(fit.responseDB(at: f), 6, accuracy: sag, "\(layout) \(f)")
@@ -182,6 +253,18 @@ final class EngineTests: XCTestCase {
     }
 }
 
+/// SplitMix64: a random number generator that always starts from the same place.
+private struct Repeatable: RandomNumberGenerator {
+    var state: UInt64 = 1
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+}
+
 final class AnalyserTests: XCTestCase {
     private func levels(_ bands: SpectrumAnalyser.Bands, rate: Double = 48000, _ signal: (Int) -> Float) -> [Float] {
         let e = eq_create()!; defer { eq_destroy(e) }
@@ -220,14 +303,14 @@ final class AnalyserTests: XCTestCase {
 
     /// White noise rises 3 dB per octave in equal-ratio bands, with no jump where the FFTs hand over.
     func testNoiseIsSmoothAcrossHandovers() {
-        var g = SystemRandomNumberGenerator()
+        var g = Repeatable()                                   // the same noise every time
         let bands = SpectrumAnalyser.Bands.perOctave(1)
         var sum = [Float](repeating: 0, count: 10)
-        for _ in 0..<12 {
+        for _ in 0..<48 {
             let out = levels(bands) { _ in Float.random(in: -0.5...0.5, using: &g) }
-            for i in out.indices { sum[i] += out[i] / 12 }
+            for i in out.indices { sum[i] += out[i] / 48 }
         }
-        for i in 3..<9 { XCTAssertEqual(sum[i] - sum[i - 1], 3.01, accuracy: 1.2, "octave \(i)") }
+        for i in 3..<9 { XCTAssertEqual(sum[i] - sum[i - 1], 3.01, accuracy: 0.7, "octave \(i)") }
     }
 
     func testPresetsKeepTheirShape() {

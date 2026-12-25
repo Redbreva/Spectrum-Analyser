@@ -13,12 +13,24 @@ public enum BandLayout: Int, CaseIterable, Codable, Sendable {
         }
     }
 
-    /// Filter width: a little over an octave, or a third of one, so the response stays smooth
-    /// between sliders. EqualiserFit corrects for the overlap.
-    public var q: Double { self == .ten ? 1.1 : 3.5 }
+    /// The engine's filters: one at every slider, one halfway between each pair, and one beyond
+    /// each end where there is room. With filters only at the sliders the response sags in the gaps
+    /// and bulges at the ends.
+    public var filterFrequencies: [Double] {
+        let f = frequencies
+        let below = f[0] / sqrt(f[1] / f[0])
+        let between = zip(f, f.dropFirst()).flatMap { [$0, sqrt($0 * $1)] }
+        return [below] + between + [f.last!] + (hasFilterAbove ? [20000] : [])
+    }
+    /// 31 bands already reach the top of the range.
+    var hasFilterAbove: Bool { self == .ten }
+
+    /// Filter width, chosen so that level sliders give a level line. EqualiserFit corrects for the
+    /// overlap.
+    public var q: Double { self == .ten ? 1.4 : 4 }
 
     /// Where this layout's filters sit in the engine, which keeps both layouts loaded.
-    public var firstFilter: Int { self == .ten ? 0 : 10 }
+    public var firstFilter: Int { self == .ten ? 0 : Self.ten.filterFrequencies.count }
 
     public var title: String { "\(rawValue) bands" }
 }
@@ -45,23 +57,29 @@ public enum PeakingFilter {
 
 /// Turns slider positions into filter gains.
 ///
-/// Neighbouring filters overlap, so sending the slider values straight to the filters would give
-/// far more boost than the sliders show. The fitter solves for the gains that make the combined
-/// response pass through every slider.
+/// This happens in two steps. First `blend` decides how loud each band should be: a slider that is
+/// raised also lifts its neighbours, as on a hardware graphic equaliser. Then, because the filters
+/// themselves overlap, the fitter solves for the gains that make the combined response pass
+/// through those levels rather than well beyond them.
 public struct EqualiserFit: Sendable {
     public static let range: ClosedRange<Double> = -12...12
     public static let filterLimit = 24.0
 
     public let layout: BandLayout
     public let sampleRate: Double
-    /// One gain per band, in dB, for the engine's filters.
+    /// The level the response passes through at each slider, in dB.
+    public let targets: [Double]
+    /// One gain per filter in layout.filterFrequencies, in dB.
     public let filterGains: [Double]
 
     public init(layout: BandLayout, sliders: [Double], sampleRate: Double) {
         self.layout = layout
         self.sampleRate = sampleRate
-        let f = layout.frequencies
-        precondition(sliders.count == f.count)
+        precondition(sliders.count == layout.rawValue)
+        let f = layout.filterFrequencies
+        targets = Self.blend(sliders)
+        // Beyond the ends, carry on at the level of the last slider.
+        let wanted = [targets[0]] + Self.withMidpoints(targets) + (layout.hasFilterAbove ? [targets.last!] : [])
         guard sliders.contains(where: { $0 != 0 }) else {
             filterGains = [Double](repeating: 0, count: f.count)
             return
@@ -72,7 +90,7 @@ public struct EqualiserFit: Sendable {
             var error = [Double](repeating: 0, count: f.count)
             for i in f.indices {
                 error[i] = f[i] < sampleRate * 0.47
-                    ? sliders[i] - Self.response(at: f[i], layout: layout, gains: gains, sampleRate: sampleRate) : 0
+                    ? wanted[i] - Self.response(at: f[i], layout: layout, gains: gains, sampleRate: sampleRate) : 0
             }
             for i in f.indices {
                 var step = 0.0
@@ -81,6 +99,54 @@ public struct EqualiserFit: Sendable {
             }
         }
         filterGains = gains.map { abs($0) < 0.005 ? 0 : $0 }
+    }
+
+    /// How far a slider reaches: half its value at the next band, a tenth at the one after.
+    static let reach = [0.5, 0.1]
+
+    /// The level wanted at each band once neighbours are taken into account.
+    ///
+    /// A slider at 0 adds nothing of its own, so the sound there follows its neighbours: between two
+    /// raised sliders it stays up instead of dropping into a notch. Half from each side is exactly
+    /// the straight line between them, so level or evenly sloping sliders are not altered at all.
+    static func blend(_ sliders: [Double]) -> [Double] {
+        sliders.indices.map { i in
+            // The strongest pull from each side, boosts and cuts counted separately.
+            var pull = 0.0
+            for side in [-1, 1] {
+                var boost = 0.0, cut = 0.0
+                for (k, share) in reach.enumerated() {
+                    let j = i + side * (k + 1)
+                    guard sliders.indices.contains(j) else { break }
+                    boost = max(boost, sliders[j] * share)
+                    cut = max(cut, -sliders[j] * share)
+                }
+                pull += boost - cut
+            }
+            let own = sliders[i]
+            if own * pull >= 0 { return abs(own) > abs(pull) ? own : pull }     // same way: the larger wins
+            // Set against its neighbours, a slider works from their level, and still reaches its full
+            // value at the end of its travel.
+            return pull + own * (1 + abs(pull) / range.upperBound)
+        }
+    }
+
+    /// Adds the level halfway between each pair, on a smooth line that never rises above or dips
+    /// below the two it joins (a monotone cubic).
+    static func withMidpoints(_ t: [Double]) -> [Double] {
+        var slope = [Double](repeating: 0, count: t.count)
+        for i in 1..<(t.count - 1) {
+            let a = t[i] - t[i - 1], b = t[i + 1] - t[i]
+            slope[i] = a * b > 0 ? 2 * a * b / (a + b) : 0
+        }
+        var out = [t[0]]
+        for i in 1..<t.count {
+            let middle: Double = (t[i - 1] + t[i]) / 2
+            let bend: Double = (slope[i - 1] - slope[i]) / 8
+            out.append(middle + bend)
+            out.append(t[i])
+        }
+        return out
     }
 
     /// The equaliser's combined response in dB at one frequency.
@@ -96,7 +162,7 @@ public struct EqualiserFit: Sendable {
 
     static func response(at f: Double, layout: BandLayout, gains: [Double], sampleRate: Double) -> Double {
         var sum = 0.0
-        for (centre, gain) in zip(layout.frequencies, gains) where gain != 0 {
+        for (centre, gain) in zip(layout.filterFrequencies, gains) where gain != 0 {
             sum += PeakingFilter.responseDB(at: f, centre: centre, q: layout.q, gainDB: gain, sampleRate: sampleRate)
         }
         return sum
@@ -111,7 +177,7 @@ public struct EqualiserFit: Sendable {
         lock.lock(); defer { lock.unlock() }
         let key = Key(layout: layout, rate: rate)
         if let known = cache[key] { return known }
-        let f = layout.frequencies, probe = 6.0
+        let f = layout.filterFrequencies, probe = 6.0
         var m = f.indices.map { i in
             f.indices.map { j -> Double in
                 if f[i] >= rate * 0.47 || f[j] >= rate * 0.47 { return i == j ? 1 : 0 }

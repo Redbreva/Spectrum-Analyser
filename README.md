@@ -29,10 +29,13 @@ Needs macOS 14.4 or later. There is no virtual sound card or driver to install, 
 | Leave the Mac's sound alone | The power button, or ⇧⌘P |
 
 **Blue** is the sound you hear, **grey** is the sound as it arrived, and **amber** is your settings. The
-amber line is the equaliser's true combined response, and it passes through every slider.
+amber line is the equaliser's true combined response: what it actually does to the sound.
 
 - **Auto Level** turns the sound down by as much as the sliders boost it, so nothing distorts. With it
   off, a limiter holds back any peaks over full scale and says so.
+- **Sliders blend with their neighbours.** A raised slider also lifts the bands beside it, by half as
+  much next door and fading out after that. A slider at 0 adds nothing of its own, so the sound carries
+  straight across it between two raised ones. To make a dip there, pull it below 0.
 - **10 or 31 bands**: an octave each, or a third of one. Changing over keeps the shape.
 - **Presets**: 14 built in, and you can save your own.
 - Closing the window quits the app and puts the original sound back. Minimise it to keep equalising.
