@@ -318,13 +318,12 @@ private struct Repeatable: RandomNumberGenerator {
 }
 
 final class AnalyserTests: XCTestCase {
-    private func levels(_ bands: SpectrumAnalyser.Bands, rate: Double = 48000, _ signal: (Int) -> Float) -> [Float] {
+    private func levels(_ bands: SpectrumAnalyser.Bands, rate: Double = 48000, by a: SpectrumAnalyser = SpectrumAnalyser(), _ signal: (Int) -> Float) -> [Float] {
         let e = eq_create()!; defer { eq_destroy(e) }
         eq_prepare(e, rate)
         let x = (0..<80000).map(signal)
         var l = [Float](repeating: 0, count: x.count), r = l
         eq_process(e, x, x, &l, &r, Int32(x.count))
-        let a = SpectrumAnalyser()
         a.capture(e, EQ_HISTORY_INPUT)
         var out: [Float] = []
         a.measure(bands, into: &out)
@@ -344,6 +343,36 @@ final class AnalyserTests: XCTestCase {
         }
     }
 
+    func testWaterfallReadsTheSameLevels() {
+        let bands = SpectrumAnalyser.Bands.perOctave(3)
+        for rate in [44100.0, 48000, 96000] {
+            for band in [9, 13, 17, 24, 27] {
+                let f = bands.centre[band]
+                let out = levels(bands, rate: rate, by: .forWaterfall()) { Float(sin(2 * .pi * f * Double($0) / rate)) }
+                XCTAssertEqual(out[band], 0, accuracy: 0.4, "\(f) Hz")
+                XCTAssertEqual(out.indices.max { out[$0] < out[$1] }, band)
+            }
+        }
+    }
+
+    /// One click has to make one straight line on the waterfall: every pitch loudest at the same moment.
+    func testWaterfallShowsAClickAtOneMoment() {
+        let bands = SpectrumAnalyser.Bands.perOctave(1)
+        let step = 192                                          // 4 ms
+        func loudestAt(_ make: () -> SpectrumAnalyser) -> [Int] {
+            var best = [Float](repeating: -200, count: bands.count), when = [Int](repeating: 0, count: bands.count)
+            for ago in stride(from: 0, to: 16384, by: step) {
+                let out = levels(bands, by: make()) { $0 == 79999 - ago ? 1 : 0 }
+                for i in out.indices where out[i] > best[i] + 0.01 { best[i] = out[i]; when[i] = ago }
+            }
+            return when
+        }
+        let lined = loudestAt { .forWaterfall() }, standard = loudestAt { SpectrumAnalyser() }
+        XCTAssertLessThanOrEqual(lined.max()! - lined.min()!, 2 * step)
+        XCTAssertEqual(Double(lined[5]), 4096, accuracy: Double(2 * step))
+        XCTAssertGreaterThan(standard.max()! - standard.min()!, 4800, "the bars' readings are over 100 ms apart")
+    }
+
     func testBandsLineUpWithSliders() {
         for (n, layout) in [(1, BandLayout.ten), (3, .thirtyOne)] {
             let b = SpectrumAnalyser.Bands.perOctave(n)
@@ -355,14 +384,16 @@ final class AnalyserTests: XCTestCase {
 
     /// White noise rises 3 dB per octave in equal-ratio bands, with no jump where the FFTs hand over.
     func testNoiseIsSmoothAcrossHandovers() {
-        var g = Repeatable()                                   // the same noise every time
-        let bands = SpectrumAnalyser.Bands.perOctave(1)
-        var sum = [Float](repeating: 0, count: 10)
-        for _ in 0..<48 {
-            let out = levels(bands) { _ in Float.random(in: -0.5...0.5, using: &g) }
-            for i in out.indices { sum[i] += out[i] / 48 }
+        for a in [SpectrumAnalyser(), .forWaterfall()] {
+            var g = Repeatable()                               // the same noise every time
+            let bands = SpectrumAnalyser.Bands.perOctave(1)
+            var sum = [Float](repeating: 0, count: 10)
+            for _ in 0..<48 {
+                let out = levels(bands, by: a) { _ in Float.random(in: -0.5...0.5, using: &g) }
+                for i in out.indices { sum[i] += pow(10, out[i] / 10) / 48 }      // the average power
+            }
+            for i in 3..<9 { XCTAssertEqual(10 * log10(sum[i] / sum[i - 1]), 3.01, accuracy: 0.7, "octave \(i)") }
         }
-        for i in 3..<9 { XCTAssertEqual(sum[i] - sum[i - 1], 3.01, accuracy: 0.7, "octave \(i)") }
     }
 
     func testPresetsKeepTheirShape() {

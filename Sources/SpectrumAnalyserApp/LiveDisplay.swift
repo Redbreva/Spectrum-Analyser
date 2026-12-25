@@ -25,13 +25,24 @@ final class LiveDisplay {
     var fullScreenTop: Float { min(Self.topDB, loudestShown.level + (loudestShown.level - Self.bottomDB) * 0.09) }
     private var loudestShown = LoudestLately(quietest: -40)       // so that faint sound stays low
 
-    /// New waterfall rows since the last frame, 0...255 per column.
+    /// New waterfall rows since the last frame, 0...255 per column, for floorDB to 0 dB.
     private(set) var newRows: [[UInt8]] = []
+    /// How far towards the next row time has moved on, so that the waterfall glides.
+    var rowFraction: Float { Float(rowClock) }
+    /// The waterfall's brightest colour is for the loudest sound still in the picture, or about that,
+    /// and its darkest for anything this far below.
+    static let waterfallRange: Float = 40
+    var waterfallTop: Float { loudestDrawn.level }
+    private var loudestDrawn = LoudestLately(quietest: -50, hold: 12, drift: 4)
+    /// Most music gets quieter towards the treble. This much per octave, about 1 kHz, evens up the picture.
+    static let waterfallLift: Float = 1.5
+    /// The lift at each end of the frequency axis, in dB.
+    static let waterfallLiftEnds = (low: waterfallLift * Float(log2(FrequencyAxis.low / 1000)), high: waterfallLift * Float(log2(FrequencyAxis.high / 1000)))
 
     private unowned let model: AppModel
-    private let analyser = SpectrumAnalyser()
+    private let analyser = SpectrumAnalyser(), waterfallAnalyser = SpectrumAnalyser.forWaterfall()
     private static let curveBands = SpectrumAnalyser.Bands.curve(points: 480)
-    private static let waterfallBands = SpectrumAnalyser.Bands.curve(points: waterfallColumns, width: 1.0 / 16)
+    private static let waterfallBands = SpectrumAnalyser.Bands.curve(points: waterfallColumns, width: 1.0 / 24)
     private var perOctave = 3
     private var lastView: SpectrumView?
     private var values: [Float] = []
@@ -67,9 +78,14 @@ final class LiveDisplay {
         newRows.removeAll(keepingCapacity: true)
         rowClock = min(rowClock + dt * Self.waterfallRowsPerSecond, 8)
         if rowClock >= 1 {
-            if live { analyser.measure(Self.waterfallBands, into: &row) }
-            else { row = [Float](repeating: SpectrumAnalyser.floorDB, count: Self.waterfallColumns) }
-            let bytes = row.map { UInt8(255 * min(max(($0 - Self.bottomDB) / (Self.topDB - 10 - Self.bottomDB), 0), 1)) }
+            if live {
+                waterfallAnalyser.capture(engine, EQ_HISTORY_OUTPUT)
+                waterfallAnalyser.measure(Self.waterfallBands, into: &row)
+            } else { row = [Float](repeating: SpectrumAnalyser.floorDB, count: Self.waterfallColumns) }
+            let bytes = row.map { UInt8(255 * min(max(1 - $0 / SpectrumAnalyser.floorDB, 0), 1)) }
+            let ends = Self.waterfallLiftEnds, step = (ends.high - ends.low) / Float(row.count - 1)
+            for i in row.indices { row[i] += ends.low + step * Float(i) }
+            loudestDrawn.follow(row, rowClock.rounded(.down) / Self.waterfallRowsPerSecond)
             while rowClock >= 1 { newRows.append(bytes); rowClock -= 1 }
         }
 
@@ -116,10 +132,12 @@ final class LiveDisplay {
 /// down slowly enough not to be noticed.
 struct LoudestLately {
     let quietest: Float
+    let hold: Double          // seconds
+    let drift: Float          // dB per second
     private(set) var level: Float = -20
     private var age = 0.0
 
-    init(quietest: Float) { self.quietest = quietest }
+    init(quietest: Float, hold: Double = 3, drift: Float = 1.5) { self.quietest = quietest; self.hold = hold; self.drift = drift }
 
     mutating func follow(_ levels: [Float], _ dt: Double) {
         let loudest = max(quietest, levels.max() ?? quietest)
@@ -129,7 +147,7 @@ struct LoudestLately {
         } else {
             age += dt
             if loudest > level - 3 { age = 0 }
-            if age > 3 { level = max(loudest, level - 1.5 * Float(dt)) }
+            if age > hold { level = max(loudest, level - drift * Float(dt)) }
         }
     }
 }

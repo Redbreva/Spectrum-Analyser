@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CAudioEngine
 import SpectrumCore
 import SwiftUI
@@ -15,6 +16,9 @@ enum Snapshot {
             ("bars", .bars, .ten, "Loudness", 3, CGSize(width: 1240, height: 780)),
             ("curve", .curve, .thirtyOne, "Vocal Clarity", 3, CGSize(width: 1240, height: 780)),
             ("waterfall", .waterfall, .ten, "Bass Boost", 3, CGSize(width: 1240, height: 780)),
+            ("waterfall-down", .waterfall, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
+            ("waterfall-smallest", .waterfall, .ten, "Flat", 3, CGSize(width: 900, height: 600)),
+            ("fullscreen-waterfall", .waterfall, .ten, "Flat", 3, CGSize(width: 1470, height: 920)),
             ("smallest", .bars, .thirtyOne, "Rock", 12, CGSize(width: 900, height: 600)),
             ("flat", .bars, .ten, "Flat", 6, CGSize(width: 1240, height: 780)),
             ("fullscreen", .bars, .ten, "Loudness", 12, CGSize(width: 1470, height: 920)),
@@ -28,11 +32,12 @@ enum Snapshot {
             model.perOctave = detail
             if name == "smallest" { model.barColours = .traffic }
             let isFull = name.hasPrefix("fullscreen")
-            if isFull { model.barColours = .traffic; model.fullScreen.pretend(controls: name.hasSuffix("bar")) }
+            if view == .waterfall { model.barColours = .fire; model.waterfallDirection = name.hasSuffix("down") ? .downwards : .leftToRight }
+            if isFull { if view == .bars { model.barColours = .traffic }; model.fullScreen.pretend(controls: name.hasSuffix("bar")) }
             model.pretendToRun()
             guard let renderer = SpectrumRenderer(model: model) else { return false }
 
-            var music = Music()
+            var music = Music(recording: options.musicFile.flatMap(recording) ?? [])
             var l = [Float](repeating: 0, count: 800), r = l, ol = l, or = l      // one 60th of a second
             for _ in 0..<810 {
                 music.next(&l, &r)
@@ -64,17 +69,26 @@ enum Snapshot {
             guard let png = bitmap.representation(using: .png, properties: [:]) else { return false }
             do { try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png")) } catch { return false }
         }
-        return saveColours(to: folder, options: options)
+        return saveColours(.bars, to: "colours", folder, options) && saveColours(.waterfall, to: "waterfall-colours", folder, options)
+    }
+
+    /// A 48 kHz stereo recording, to try the pictures on real music.
+    private static func recording(_ path: String) -> [[Float]]? {
+        guard let f = try? AVAudioFile(forReading: URL(fileURLWithPath: path)), f.processingFormat.sampleRate == 48000, f.processingFormat.channelCount == 2,
+              let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)),
+              (try? f.read(into: b)) != nil, b.frameLength > 0, let d = b.floatChannelData else { return nil }
+        return (0..<2).map { Array(UnsafeBufferPointer(start: d[$0], count: Int(b.frameLength))) }
     }
 
     /// One picture showing every colour scheme.
-    private static func saveColours(to folder: String, options: LaunchOptions) -> Bool {
+    private static func saveColours(_ view: SpectrumView, to name: String, _ folder: String, _ options: LaunchOptions) -> Bool {
         let model = AppModel(options: options)
+        model.view = view
         model.pretendToRun()
         guard let renderer = SpectrumRenderer(model: model) else { return false }
-        var music = Music(louder: 1.3)
+        var music = Music(recording: view == .waterfall ? options.musicFile.flatMap(recording) ?? [] : [], louder: 1.3)
         var l = [Float](repeating: 0, count: 800), r = l, ol = l, or = l
-        for _ in 0..<395 {
+        for _ in 0..<(view == .bars ? 395 : 810) {
             music.next(&l, &r)
             eq_process(model.engine, l, r, &ol, &or, 800)
             renderer.update(dt: 1.0 / 60)
@@ -99,7 +113,7 @@ enum Snapshot {
                 .font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor(Theme.ink)])
         }
         guard let png = bitmap.representation(using: .png, properties: [:]) else { return false }
-        return (try? png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("colours.png"))) != nil
+        return (try? png.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))) != nil
     }
 
     // The equaliser panel takes what it is offered up to its limit, sharing with the spectrum.
@@ -109,6 +123,7 @@ enum Snapshot {
 
     /// A simple tune: kick drum, bass line, chords, hi-hat and a little noise.
     private struct Music {
+        var recording: [[Float]] = []
         var louder: Float = 1
         var t = 0
         var pink: Float = 0
@@ -119,6 +134,10 @@ enum Snapshot {
         }
         mutating func next(_ l: inout [Float], _ r: inout [Float]) {
             let chords: [[Double]] = [[220, 261.6, 329.6], [174.6, 220, 261.6], [130.8, 164.8, 196], [196, 246.9, 293.7]]
+            if let n = recording.first?.count {
+                for i in l.indices { l[i] = recording[0][t % n]; r[i] = recording[1][t % n]; t += 1 }
+                return
+            }
             for i in l.indices {
                 let s = Double(t) / 48000, beat = s.truncatingRemainder(dividingBy: 0.5), half = s.truncatingRemainder(dividingBy: 0.25)
                 let chord = chords[Int(s / 2) % 4]

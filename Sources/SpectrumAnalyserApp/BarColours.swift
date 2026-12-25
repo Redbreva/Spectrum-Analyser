@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 import simd
 
-/// Colour schemes for the bars and level meters. Most colour by height: on the meters against full
+/// Colour schemes for the bars, level meters and waterfall. Most colour by height: on the meters against full
 /// scale, and on the bars against the loudest bars lately (see LiveDisplay.colourTop). Rainbow
-/// colours each bar by its pitch instead.
+/// colours each bar by its pitch instead. On the waterfall every scheme starts from dark for quiet.
 enum BarColours: String, CaseIterable, Codable {
     case blue, traffic, led, fire, aurora, synthwave, rainbow, phosphor
 
@@ -58,12 +58,38 @@ enum BarColours: String, CaseIterable, Codable {
     /// The scheme as a look-up table for the graphics processor.
     var table: [SIMD4<Float>] { (0..<Self.tableSize).map { colour(at: Float($0) / Float(Self.tableSize - 1)) } }
 
-    var gradient: Gradient {
+    var gradient: Gradient { Self.gradient { colour(at: $0) } }
+
+    private static func gradient(_ colour: (Float) -> SIMD4<Float>) -> Gradient {
         Gradient(stops: (0...40).map { i in
-            let c = colour(at: Float(i) / 40)
+            let c = colour(Float(i) / 40)
             return .init(color: Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z)), location: Double(i) / 40)
         })
     }
+
+    // MARK: Waterfall
+
+    /// Quiet parts of the waterfall fade into the panel behind it.
+    static let quiet = SIMD4<Float>(0.055, 0.063, 0.078, 1)
+
+    /// Loudness runs from 0, the quietest that shows, to 1, the loudest lately. Only Rainbow uses the pitch.
+    func waterfall(loudness t: Float, pitch: Float) -> SIMD4<Float> {
+        func ease(_ a: Float, _ b: Float) -> Float { let x = min(max((t - a) / (b - a), 0), 1); return x * x * (3 - 2 * x) }
+        func mix(_ a: SIMD4<Float>, _ b: SIMD4<Float>, _ x: Float) -> SIMD4<Float> { simd_mix(a, b, SIMD4(repeating: x)) }
+        let lit = mix(Self.quiet, colour(at: isByPitch ? pitch : t), ease(0, 0.65))
+        // Blue is the only scheme that hardly changes towards the top, and Rainbow has no top colour at all.
+        return self == .blue || isByPitch ? mix(lit, [0.93, 0.97, 1, 1], 0.8 * ease(0.65, 1)) : lit
+    }
+
+    static let pitchSteps = 64
+    /// As a picture for the graphics processor to look up: loudness across, pitch down.
+    var waterfallTable: [SIMD4<Float>] {
+        (0..<Self.pitchSteps).flatMap { p in
+            (0..<Self.tableSize).map { waterfall(loudness: Float($0) / Float(Self.tableSize - 1), pitch: Float(p) / Float(Self.pitchSteps - 1)) }
+        }
+    }
+
+    var waterfallGradient: Gradient { Self.gradient { waterfall(loudness: $0, pitch: 0.62) } }
 
     /// A small sample for menus.
     var swatch: NSImage {

@@ -5,10 +5,19 @@ import SwiftUI
 struct BarColoursPicker: View {
     @Bindable var model: AppModel
     var body: some View {
-        Picker("Bar Colours", selection: $model.barColours) {
+        Picker("Colours", selection: $model.barColours) {
             ForEach(BarColours.allCases, id: \.self) { c in
                 Label { Text(c.title) } icon: { Image(nsImage: c.swatch) }.tag(c)
             }
+        }.pickerStyle(.inline).labelsHidden()
+    }
+}
+
+struct WaterfallDirectionPicker: View {
+    @Bindable var model: AppModel
+    var body: some View {
+        Picker("Waterfall Direction", selection: $model.waterfallDirection) {
+            ForEach(WaterfallDirection.allCases, id: \.self) { Text($0.title).tag($0) }
         }.pickerStyle(.inline).labelsHidden()
     }
 }
@@ -89,21 +98,28 @@ struct ContentView: View {
                 Picker("Detail", selection: $model.perOctave) {
                     Text("10 bars").tag(1); Text("31 bars").tag(3); Text("62 bars").tag(6); Text("124 bars").tag(12)
                 }.fixedSize().labelsHidden().help("How finely the spectrum is divided")
+            }
+            if model.view != .curve {
                 Menu {
                     BarColoursPicker(model: model)
                 } label: { Image(nsImage: model.barColours.swatch) }
                 .fixedSize().menuIndicator(.hidden)
-                .help("Bar colours: \(model.barColours.title)")
-                .accessibilityLabel("Bar colours")
+                .help("Colours: \(model.barColours.title)")
+                .accessibilityLabel("Colours")
                 .accessibilityValue(model.barColours.title)
             }
             Menu {
-                Picker("Fall", selection: $model.fall) { ForEach(FallSpeed.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.inline)
-                Toggle("Show Original", isOn: $model.showOriginal)
+                if model.view == .waterfall {
+                    Section("Time Runs") { WaterfallDirectionPicker(model: model) }
+                } else {
+                    Picker("Fall", selection: $model.fall) { ForEach(FallSpeed.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.inline)
+                    Toggle("Show Original", isOn: $model.showOriginal)
+                }
                 Toggle("Show Peak Hold", isOn: $model.showPeaks).disabled(model.fullScreen.isOn)
             } label: { Image(systemName: "slider.horizontal.3") }
             .fixedSize().menuIndicator(.hidden)
-            .help("How fast the bars fall, and whether to show the original sound and peak hold lines")
+            .help(model.view == .waterfall ? "Which way time runs, and whether to show peak hold lines on the meters"
+                  : "How fast the bars fall, and whether to show the original sound and peak hold lines")
             .accessibilityLabel("Display options")
             Picker("View", selection: $model.view) {
                 ForEach(SpectrumView.allCases, id: \.self) { Text($0.title).tag($0) }

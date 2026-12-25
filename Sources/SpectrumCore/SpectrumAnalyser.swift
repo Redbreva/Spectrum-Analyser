@@ -7,6 +7,9 @@ import Foundation
 /// One FFT size cannot serve the whole range: long ones separate bass notes but smear drums, short
 /// ones do the opposite. Three run side by side and each takes the range it is best at, blending
 /// over half an octave. Levels are in dBFS: a full-scale sine wave reads 0.
+///
+/// The bars want the newest sound, so every FFT ends now. A picture of the last few seconds wants the
+/// low and high parts of one drum beat side by side instead, so there they can share the same middle.
 public final class SpectrumAnalyser {
     /// A set of frequency ranges to measure.
     public struct Bands: Sendable {
@@ -88,19 +91,30 @@ public final class SpectrumAnalyser {
     private var stages: [Stage] = []
     private var rate = 0.0
     private var left: [Float] = [], right: [Float] = []
+    private let sizes: [Int], sharesMiddle: Bool
     // Where one FFT hands over to the next.
-    private let handover = [250.0, 2000.0]
+    private let handover: [Double]
 
-    public init() {}
+    /// Sizes are for 44.1 and 48 kHz, longest first, with the frequencies where each hands over to the next.
+    public init(sizes: [Int] = [16384, 4096, 2048], handover: [Double] = [250, 2000], sharesMiddle: Bool = false) {
+        precondition(!sizes.isEmpty && handover.count == sizes.count - 1)
+        self.sizes = sizes; self.handover = handover; self.sharesMiddle = sharesMiddle
+    }
+
+    /// For the waterfall: shorter readings, so that beats stay separate, lined up with each other.
+    /// 171, 85, 43 and 21 ms at 48 kHz, so the picture runs 85 ms behind the sound.
+    public static func forWaterfall() -> SpectrumAnalyser {
+        SpectrumAnalyser(sizes: [8192, 4096, 2048, 1024], handover: [200, 1000, 4000], sharesMiddle: true)
+    }
 
     /// Takes a fresh look at the newest sound. Call once per picture, then measure any bands.
     public func capture(_ engine: OpaquePointer, _ which: eq_history) {
         let r = eq_sample_rate(engine)
         if r != rate {
             rate = r
-            // The same length of time at every sample rate: 341, 85 and 43 ms at 48 kHz.
+            // The same length of time at every sample rate: as standard, 341, 85 and 43 ms at 48 kHz.
             let up = r > 150_000 ? 4 : r > 70_000 ? 2 : 1
-            stages = [16384, 4096, 2048].map { Stage(size: $0 * up) }
+            stages = sizes.map { Stage(size: $0 * up) }
             left = [Float](repeating: 0, count: stages[0].size)
             right = left
         }
@@ -108,7 +122,10 @@ public final class SpectrumAnalyser {
         eq_read_history(engine, which, &left, &right, Int32(n))
         left.withUnsafeBufferPointer { l in
             right.withUnsafeBufferPointer { r in
-                for s in stages { s.run(l.baseAddress! + (n - s.size), r.baseAddress! + (n - s.size)) }
+                for s in stages {
+                    let start = sharesMiddle ? (n - s.size) / 2 : n - s.size
+                    s.run(l.baseAddress! + start, r.baseAddress! + start)
+                }
             }
         }
     }
@@ -132,7 +149,7 @@ public final class SpectrumAnalyser {
     private func weight(_ stage: Int, _ f: Double) -> Double {
         func after(_ h: Double) -> Double { min(max(log2(f / h) * 2 + 0.5, 0), 1) }
         let up = stage == 0 ? 1 : after(handover[stage - 1])
-        let down = stage == 2 ? 0 : after(handover[stage])
+        let down = stage == handover.count ? 0 : after(handover[stage])
         return up * (1 - down)
     }
 }

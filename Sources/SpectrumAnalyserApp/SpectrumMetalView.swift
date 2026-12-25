@@ -15,13 +15,19 @@ final class SpectrumRenderer {
         var pad: Float = 0
         var pad2: SIMD2<Float> = .zero
     }
-    private struct Uniforms { var size: SIMD2<Float>; var newest: Float; var rows: Float }
+    private struct Uniforms {
+        var size: SIMD2<Float>
+        var newest: Float, rows: Float, rowFraction: Float      // the waterfall's place in its texture
+        var quietest: Float, range: Float                       // dB, from its darkest colour to its brightest
+        var liftLow: Float, liftHigh: Float                     // dB, at the ends of the frequency axis
+        var pad: Float = 0
+    }
 
     static let shader = """
     #include <metal_stdlib>
     using namespace metal;
     struct Vertex { float2 position; float2 local; float4 colour; float kind; float pad; float2 pad2; };
-    struct Uniforms { float2 size; float newest; float rows; };
+    struct Uniforms { float2 size; float newest; float rows; float rowFraction; float quietest; float range; float liftLow; float liftHigh; float pad; };
     struct Varying { float4 position [[position]]; float2 local; float4 colour; float kind; };
 
     vertex Varying shape_vertex(uint id [[vertex_id]], const device Vertex *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
@@ -30,15 +36,6 @@ final class SpectrumRenderer {
         o.position = float4(a.position.x / u.size.x * 2 - 1, 1 - a.position.y / u.size.y * 2, 0, 1);
         o.local = a.local; o.colour = a.colour; o.kind = a.kind;
         return o;
-    }
-
-    // One hue, dark to light: brighter always means louder.
-    static float3 blues(float t) {
-        const float3 c[5] = { float3(0.055, 0.063, 0.078), float3(0.055, 0.157, 0.314), float3(0.125, 0.373, 0.722),
-                              float3(0.400, 0.655, 0.937), float3(0.910, 0.957, 1.0) };
-        float x = clamp(t, 0.0, 1.0) * 4;
-        int i = min(int(x), 3);
-        return mix(c[i], c[i + 1], x - i);
     }
 
     fragment float4 shape_fragment(Varying in [[stage_in]], constant float4 *scheme [[buffer(2)]]) {
@@ -55,11 +52,17 @@ final class SpectrumRenderer {
     }
 
     fragment float4 waterfall_fragment(Varying in [[stage_in]], constant Uniforms &u [[buffer(1)]],
-                                       texture2d<float> t [[texture(0)]]) {
+                                       texture2d<float> t [[texture(0)]], texture2d<float> colours [[texture(1)]]) {
         constexpr sampler s(filter::linear, s_address::clamp_to_edge, t_address::repeat);
-        float age = in.local.y;                         // rows since the newest
-        float row = fmod(u.newest - age + 2 * u.rows, u.rows);
-        return float4(blues(t.sample(s, float2(in.local.x, (row + 0.5) / u.rows)).r), 1);
+        constexpr sampler look(filter::linear, address::clamp_to_edge);
+        float pitch = in.local.x, age = max(in.local.y - u.rowFraction, 0.0);       // rows since the newest
+        float row = (fmod(u.newest - age + 2 * u.rows, u.rows) + 0.5) / u.rows;
+        // Several readings share each pixel in a small window: use them all, so that thin lines stay whole.
+        float2 wide = float2(dfdx(pitch), dfdy(pitch));
+        float across = abs(wide.x) + abs(wide.y), level = 0;
+        for (int i = 0; i < 4; i++) level += t.sample(s, float2(pitch + across * (i * 0.25 - 0.375), row)).r / 4;
+        float db = (level - 1) * \(-SpectrumAnalyser.floorDB) + mix(u.liftLow, u.liftHigh, pitch);
+        return float4(colours.sample(look, float2(clamp((db - u.quietest) / u.range, 0.0, 1.0) * \(1 - 1 / Float(BarColours.tableSize)) + \(0.5 / Float(BarColours.tableSize)), pitch)).rgb, 1);
     }
     """
 
@@ -68,7 +71,7 @@ final class SpectrumRenderer {
     private unowned let model: AppModel
     private let queue: MTLCommandQueue
     private let shapes: MTLRenderPipelineState, waterfall: MTLRenderPipelineState
-    private let texture: MTLTexture
+    private let texture: MTLTexture, waterfallColours: MTLTexture
     private var newest = 0
     private var buffers: [MTLBuffer] = []
     private var nextBuffer = 0
@@ -77,7 +80,9 @@ final class SpectrumRenderer {
     private var vertices: [Vertex] = []
     private var colours = BarColours.blue
     private var colourTable = BarColours.blue.table
-    static let rows = 720                               // 12 seconds
+    static let rows = 720                               // 12 seconds, of which a few rows are never shown
+    static let shownRows = rows - 8
+    static let shownSeconds = Double(shownRows) / LiveDisplay.waterfallRowsPerSecond
     static let format = MTLPixelFormat.bgra8Unorm
 
     init?(model: AppModel) {
@@ -111,12 +116,25 @@ final class SpectrumRenderer {
         t.storageMode = .shared
         guard let tex = d.makeTexture(descriptor: t) else { return nil }
         texture = tex
+        let ct = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: BarColours.tableSize, height: BarColours.pitchSteps, mipmapped: false)
+        ct.storageMode = .shared
+        guard let look = d.makeTexture(descriptor: ct) else { return nil }
+        waterfallColours = look
         let blank = [UInt8](repeating: 0, count: LiveDisplay.waterfallColumns * Self.rows)
         tex.replace(region: MTLRegionMake2D(0, 0, LiveDisplay.waterfallColumns, Self.rows), mipmapLevel: 0, withBytes: blank, bytesPerRow: LiveDisplay.waterfallColumns)
         for _ in 0..<3 {
             guard let b = d.makeBuffer(length: 24_000 * MemoryLayout<Vertex>.stride, options: .storageModeShared) else { return nil }
             buffers.append(b)
         }
+        loadColours()
+    }
+
+    private func loadColours() {
+        colours = model.barColours
+        colourTable = colours.table
+        let bytes = colours.waterfallTable.flatMap { c in (0..<4).map { UInt8((c[$0] * 255).rounded()) } }
+        waterfallColours.replace(region: MTLRegionMake2D(0, 0, BarColours.tableSize, BarColours.pitchSteps), mipmapLevel: 0,
+                                 withBytes: bytes, bytesPerRow: BarColours.tableSize * 4)
     }
 
     func update(dt: Double) {
@@ -165,7 +183,7 @@ final class SpectrumRenderer {
         let blue = SIMD4<Float>(0.40, 0.655, 0.937, 1), pale = SIMD4<Float>(0.80, 0.89, 1.0, 1)
         let neutral = SIMD4<Float>(0.78, 0.77, 0.74, 0.85), track = SIMD4<Float>(1, 1, 1, 0.045)
 
-        if colours != model.barColours { colours = model.barColours; colourTable = colours.table }
+        if colours != model.barColours { loadColours() }
         func fraction(_ db: Float) -> Float { Float(p.maxY - y(db)) / Float(p.height) }
 
         // The level meters share the spectrum's scale.
@@ -184,11 +202,14 @@ final class SpectrumRenderer {
 
         switch model.view {
         case .waterfall:
-            let shown = Float(Self.rows - 8)
+            let shown = Float(Self.shownRows)
             func v(_ x: CGFloat, _ yy: CGFloat, _ u: Float, _ age: Float) -> Vertex {
                 Vertex(position: [Float(x), Float(yy)], local: [u, age], colour: .zero, kind: 0)
             }
-            let a = v(p.minX, p.minY, 0, 0), c = v(p.maxX, p.minY, 1, 0), d = v(p.minX, p.maxY, 0, shown), e = v(p.maxX, p.maxY, 1, shown)
+            // Pitch and age at each corner. Left to right, low notes are at the bottom and now is at the right.
+            let across = model.waterfallDirection == .leftToRight
+            let a = v(p.minX, p.minY, across ? 1 : 0, across ? shown : 0), c = v(p.maxX, p.minY, 1, 0)
+            let d = v(p.minX, p.maxY, 0, shown), e = v(p.maxX, p.maxY, across ? 0 : 1, across ? 0 : shown)
             vertices += [a, c, d, c, e, d]
 
         case .bars:
@@ -259,12 +280,15 @@ final class SpectrumRenderer {
         guard let commands = queue.makeCommandBuffer(), let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else {
             inFlight.signal(); return
         }
-        var u = Uniforms(size: [Float(size.width), Float(size.height)], newest: Float(newest), rows: Float(Self.rows))
+        var u = Uniforms(size: [Float(size.width), Float(size.height)], newest: Float(newest), rows: Float(Self.rows), rowFraction: live.rowFraction,
+                         quietest: live.waterfallTop - LiveDisplay.waterfallRange, range: LiveDisplay.waterfallRange,
+                         liftLow: LiveDisplay.waterfallLiftEnds.low, liftHigh: LiveDisplay.waterfallLiftEnds.high)
         encoder.setVertexBuffer(buffer, offset: 0, index: 0)
         encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
         encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
         encoder.setFragmentBytes(colourTable, length: MemoryLayout<SIMD4<Float>>.stride * colourTable.count, index: 2)
         encoder.setFragmentTexture(texture, index: 0)
+        encoder.setFragmentTexture(waterfallColours, index: 1)
         encoder.setRenderPipelineState(shapes)
         if split > 0 { encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: min(split, count)) }
         if count > split {

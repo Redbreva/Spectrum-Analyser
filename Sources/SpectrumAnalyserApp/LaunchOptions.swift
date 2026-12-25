@@ -6,21 +6,25 @@ import SpectrumCore
 /// Command-line switches for pictures and checks. A normal launch has none of them.
 ///
 ///   --snapshot <folder>   draw the window with made-up music, save pictures, and quit
+///   --music <file>       use this recording in those pictures instead
 ///   --icon <file>         save the app icon and quit
 ///   --log <file>          write one line of measurements every half second
 ///   --quit-after <s>      quit after that many seconds
 ///   --source <bundle id>  listen to one app
-///   --boost <Hz>,<dB>     set one slider (repeatable); any of the last three leaves saved settings alone
+///   --view <name>         start with bars, curve or waterfall
+///   --boost <Hz>,<dB>     set one slider (repeatable); any of the last four leaves saved settings alone
 struct LaunchOptions {
     var snapshotFolder: String?
+    var musicFile: String?
     var iconFile: String?
     var logFile: String?
     var quitAfter: Double?
     var source: String?
+    var view: SpectrumView?
     var boosts: [(Double, Double)] = []
 
     var isSnapshot: Bool { snapshotFolder != nil }
-    var usesSavedSettings: Bool { !isSnapshot && logFile == nil && source == nil && boosts.isEmpty }
+    var usesSavedSettings: Bool { !isSnapshot && logFile == nil && source == nil && view == nil && boosts.isEmpty }
 
     init(_ arguments: [String]) {
         var i = 1
@@ -28,10 +32,12 @@ struct LaunchOptions {
             let next = i + 1 < arguments.count ? arguments[i + 1] : ""
             switch arguments[i] {
             case "--snapshot": snapshotFolder = next; i += 1
+            case "--music": musicFile = next; i += 1
             case "--icon": iconFile = next; i += 1
             case "--log": logFile = next; i += 1
             case "--quit-after": quitAfter = Double(next); i += 1
             case "--source": source = next; i += 1
+            case "--view": view = SpectrumView(rawValue: next); i += 1
             case "--boost":
                 let p = next.split(separator: ",").compactMap { Double($0) }
                 if p.count == 2 { boosts.append((p[0], p[1])) }
@@ -44,6 +50,7 @@ struct LaunchOptions {
 
     @MainActor func adjust(_ model: AppModel) {
         if let source { model.useSource(id: source) }
+        if let view { model.view = view }
         guard !boosts.isEmpty else { return }
         model.autoLevel = false
         for (f, db) in boosts {

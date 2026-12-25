@@ -19,6 +19,7 @@ struct SpectrumPanel: View {
                 else { Text("This Mac’s graphics could not be started.").foregroundStyle(Theme.ink).position(x: plot.midX, y: plot.midY) }
                 if !full.isOn { Canvas { c, size in scales(&c, plot, size) }.allowsHitTesting(false) }
                 if model.view != .waterfall && !full.isOn { legend.padding(.top, Metrics.top + 8).frame(width: plot.maxX - 10, alignment: .trailing) }
+                if model.view == .waterfall && !full.isOn { waterfallKey(plot) }
                 message.frame(width: plot.width, height: plot.height).offset(x: plot.minX, y: plot.minY)
                 Color.clear.contentShape(Rectangle())
                     .frame(width: plot.width, height: plot.height)
@@ -56,12 +57,21 @@ struct SpectrumPanel: View {
         func text(_ s: String, _ p: CGPoint, _ anchor: UnitPoint, _ colour: Color = Theme.inkThird) {
             c.draw(Text(s).font(Theme.label).foregroundStyle(colour), at: p, anchor: anchor)
         }
+        for side in 0..<2 {
+            text(side == 0 ? "L" : "R", CGPoint(x: Metrics.meter(side, size).midX, y: plot.maxY + 12), .center)
+        }
         if model.view == .waterfall {
-            let seconds = Double(SpectrumRenderer.rows - 8) / LiveDisplay.waterfallRowsPerSecond
-            text("now", CGPoint(x: plot.minX - 8, y: plot.minY + 5), .trailing)
-            for s in stride(from: 2.0, through: 10, by: 2) {
-                text("\(Int(s)) s", CGPoint(x: plot.minX - 8, y: plot.minY + plot.height * s / seconds), .trailing)
+            let times = stride(from: 0.0, through: 10, by: 2)
+            func ago(_ s: Double) -> String { s == 0 ? "now" : "\(Int(s)) s ago" }
+            if sideways {
+                for s in times { text(ago(s), CGPoint(x: plot.maxX - plot.width * s / SpectrumRenderer.shownSeconds, y: plot.maxY + 12), s == 0 ? .trailing : .center) }
+                for f in BandLayout.ten.frequencies {
+                    text(shortFrequency(f), CGPoint(x: plot.minX - 8, y: plot.maxY - plot.height * FrequencyAxis.position(f)), .trailing)
+                }
+                text("Hz", CGPoint(x: plot.minX - 8, y: plot.maxY + 12), .trailing)
+                return
             }
+            for s in times { text(s == 0 ? "now" : "\(Int(s)) s", CGPoint(x: plot.minX - 8, y: plot.minY + (s == 0 ? 5 : plot.height * s / SpectrumRenderer.shownSeconds)), .trailing) }
         } else {
             for db in stride(from: 0, through: -80, by: -10) {
                 text(db == 0 ? "0 dB" : "\(db)".replacingOccurrences(of: "-", with: "−"), CGPoint(x: plot.minX - 8, y: y(Double(db), plot)), .trailing)
@@ -71,9 +81,26 @@ struct SpectrumPanel: View {
             text(shortFrequency(f), CGPoint(x: plot.minX + plot.width * FrequencyAxis.position(f), y: plot.maxY + 12), .center)
         }
         text("Hz", CGPoint(x: plot.minX - 8, y: plot.maxY + 12), .trailing)
-        for side in 0..<2 {
-            text(side == 0 ? "L" : "R", CGPoint(x: Metrics.meter(side, size).midX, y: plot.maxY + 12), .center)
+    }
+
+    /// The waterfall is on show with time running left to right, so frequency runs up the side.
+    private var sideways: Bool { model.view == .waterfall && model.waterfallDirection == .leftToRight }
+
+    /// What the colours mean, in a corner of the oldest part of the picture.
+    private func waterfallKey(_ plot: CGRect) -> some View {
+        HStack(spacing: 6) {
+            Text("Quiet")
+            RoundedRectangle(cornerRadius: 1.5).fill(LinearGradient(gradient: model.barColours.waterfallGradient, startPoint: .leading, endPoint: .trailing))
+                .frame(width: 60, height: 8)
+            Text("Loud")
         }
+        .font(.system(size: 11)).foregroundStyle(Theme.inkSecond)
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(Theme.panel.opacity(0.85), in: RoundedRectangle(cornerRadius: 5))
+        .padding(8)
+        .frame(width: plot.width, height: plot.height, alignment: sideways ? .topLeading : .bottomTrailing)
+        .offset(x: plot.minX, y: plot.minY)
+        .allowsHitTesting(false)
     }
 
     private var legend: some View {
@@ -94,15 +121,20 @@ struct SpectrumPanel: View {
     }
 
     private func readout(_ p: CGPoint, _ plot: CGRect) -> some View {
-        let f = FrequencyAxis.frequency(at: (p.x - plot.minX) / plot.width)
+        let right = (p.x - plot.minX) / plot.width, down = (p.y - plot.minY) / plot.height
+        let f = FrequencyAxis.frequency(at: sideways ? 1 - down : right)
         let onLeft = p.x > plot.maxX - 170
         return ZStack(alignment: .topLeading) {
-            Rectangle().fill(Color.white.opacity(0.35)).frame(width: 1, height: plot.height).offset(x: p.x, y: plot.minY)
+            Rectangle().fill(Color.white.opacity(0.35))
+                .frame(width: sideways ? plot.width : 1, height: sideways ? 1 : plot.height)
+                .offset(x: sideways ? plot.minX : p.x, y: sideways ? p.y : plot.minY)
             TimelineView(.periodic(from: .now, by: 0.1)) { _ in
                 HStack(spacing: 10) {
                     Text(f >= 1000 ? String(format: "%.2f kHz", f / 1000) : String(format: "%.0f Hz", f)).foregroundStyle(Theme.ink)
                     Text(noteName(f)).foregroundStyle(Theme.inkSecond)
-                    if model.view != .waterfall, let db = renderer?.live.level(at: f) {
+                    if model.view == .waterfall {
+                        Text(String(format: "%.1f s ago", (sideways ? 1 - right : down) * SpectrumRenderer.shownSeconds)).foregroundStyle(Theme.ink)
+                    } else if let db = renderer?.live.level(at: f) {
                         Text(db <= LiveDisplay.bottomDB ? "quiet" : String(format: "%.0f dB", db)).foregroundStyle(Theme.ink)
                     }
                 }

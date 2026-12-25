@@ -45,7 +45,8 @@ struct SpectrumAnalyserApp: App {
                         Button(v.title) { model.view = v }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
                     }
                     Divider()
-                    Menu("Bar Colours") { BarColoursPicker(model: model) }
+                    Menu("Colours") { BarColoursPicker(model: model) }
+                    Menu("Waterfall Direction") { WaterfallDirectionPicker(model: model) }
                     Divider()
                     Button(model.fullScreen.isOn ? "Leave Full Screen Spectrum" : "Full Screen Spectrum") { model.fullScreen.toggle() }
                         .keyboardShortcut("f", modifiers: [.command, .shift])

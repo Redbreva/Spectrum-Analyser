@@ -42,9 +42,16 @@ The coloured **bars** are the sound you hear, the **grey** line is the sound as 
 **amber** sliders are your settings. The amber line is the equaliser's true combined response: what it
 actually does to the sound.
 
-- **Bar colours**: eight schemes, from the button showing the current colours or View › Bar Colours.
+- **Bar colours**: eight schemes, from the button showing the current colours or View › Colours.
   Most colour by loudness: the top colour goes to the loudest bars in the music at the time, and on the
   level meters it means close to full scale. Rainbow colours the bars by pitch.
+- **Waterfall** shows the last 12 seconds, in the same colours: dark for quiet, bright for loud. Time runs
+  left to right with low notes at the bottom, so a drum beat is an upright stripe and a held note is a level
+  line, with fainter lines above it for its overtones. Solo instruments and voices give the clearest picture;
+  a loud, full band fills it. The colours follow the loudest sound of the last few seconds, and high
+  frequencies are lifted a little (1.5 dB per octave), so read levels from the bars, not from here. To have
+  time run downwards, with frequencies in line with the sliders, use the sliders button in the top bar or
+  View › Waterfall Direction.
 - **Peak hold**: the short lines left above the bars and meters at recent peaks, and the faint line above the
   curve when the original is not showing. Turn them off with **Show Peak Hold**, under the sliders button in
   the top bar. Full screen never shows them.
