@@ -14,6 +14,13 @@ final class LiveDisplay {
     private(set) var original = Ballistics(fall: 40)
     private(set) var meters = Ballistics(fall: 26)
     private(set) var bands = SpectrumAnalyser.Bands.perOctave(3)
+    /// The level that gets the top bar colour: about that of the loudest bar lately. One bar holds
+    /// only its own slice of the sound, far below the level meters, and the finer the bars the smaller
+    /// the slice, so a fixed scale would leave the top colours unused.
+    private(set) var colourTop: Float = -20
+    private var colourTopAge = 0.0
+    static let quietestColourTop: Float = -50            // so that faint sound stays a quiet colour
+
     /// New waterfall rows since the last frame, 0...255 per column.
     private(set) var newRows: [[UInt8]] = []
 
@@ -51,6 +58,7 @@ final class LiveDisplay {
         if live { analyser.capture(engine, EQ_HISTORY_OUTPUT) }
         measure(bands, live)
         output.update(values, dt: dt)
+        if model.view == .bars { followLoudest(dt) }
 
         newRows.removeAll(keepingCapacity: true)
         rowClock = min(rowClock + dt * Self.waterfallRowsPerSecond, 8)
@@ -81,6 +89,19 @@ final class LiveDisplay {
             peaks = [now, meters.level[1]]                 // no new sound yet this frame: hold still
         }
         meters.update(peaks, dt: dt)
+    }
+
+    /// Rises within a beat or so, holds, then drifts down slowly enough not to be noticed.
+    private func followLoudest(_ dt: Double) {
+        let loudest = max(Self.quietestColourTop, output.level.max() ?? Self.quietestColourTop)
+        if loudest > colourTop {
+            colourTop += (loudest - colourTop) * Float(1 - exp(-dt / 0.12))
+            colourTopAge = 0
+        } else {
+            colourTopAge += dt
+            if loudest > colourTop - 3 { colourTopAge = 0 }
+            if colourTopAge > 3 { colourTop = max(loudest, colourTop - 1.5 * Float(dt)) }
+        }
     }
 
     private func measure(_ b: SpectrumAnalyser.Bands, _ live: Bool) {

@@ -28,9 +28,12 @@ Needs macOS 14.4 or later. There is no virtual sound card or driver to install, 
 | Read a frequency, note and level | Point at the spectrum |
 | Leave the Mac's sound alone | The power button, or ⇧⌘P |
 
-**Blue** is the sound you hear, **grey** is the sound as it arrived, and **amber** is your settings. The
-amber line is the equaliser's true combined response: what it actually does to the sound.
+The coloured **bars** are the sound you hear, the **grey** line is the sound as it arrived, and the
+**amber** sliders are your settings. The amber line is the equaliser's true combined response: what it actually does to the sound.
 
+- **Bar colours**: eight schemes, from the button showing the current colours or View › Bar Colours.
+  Most colour by loudness: the top colour goes to the loudest bars in the music at the time, and on the
+  level meters it means close to full scale. Rainbow colours the bars by pitch.
 - **Auto Level** listens to the result and turns it down only if your settings would push it over full
   scale, and only as far as needed. Boost a band the music hardly uses and nothing else gets quieter.
   It shows how much it is taking off, and eases back slowly when it is no longer needed. With it off, a
@@ -41,6 +44,8 @@ amber line is the equaliser's true combined response: what it actually does to t
 - **10 or 31 bands**: an octave each, or a third of one. Changing over keeps the shape.
 - **Presets**: 14 built in, and you can save your own.
 - Closing the window quits the app and puts the original sound back. Minimise it to keep equalising.
+
+![The eight colour schemes](docs/colours.png)
 
 ![Curve view with 31 bands](docs/curve.png)
 

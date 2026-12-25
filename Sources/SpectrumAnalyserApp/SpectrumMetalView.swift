@@ -11,7 +11,7 @@ final class SpectrumRenderer {
         var position: SIMD2<Float>      // points, y down
         var local: SIMD2<Float>         // y: height above the baseline in points; x: fraction of full height
         var colour: SIMD4<Float>
-        var kind: Float                 // 0 plain, 1 segmented bar, 2 fading fill
+        var kind: Float                 // 0 plain, 1 segmented bar, 2 fading fill, 3 segmented bar in its own colour
         var pad: Float = 0
         var pad2: SIMD2<Float> = .zero
     }
@@ -41,12 +41,13 @@ final class SpectrumRenderer {
         return mix(c[i], c[i + 1], x - i);
     }
 
-    fragment float4 shape_fragment(Varying in [[stage_in]]) {
+    fragment float4 shape_fragment(Varying in [[stage_in]], constant float4 *scheme [[buffer(2)]]) {
         float4 c = in.colour;
-        if (in.kind > 1.5) {
+        if (in.kind > 1.5 && in.kind < 2.5) {
             c.a *= 0.10 + 0.55 * in.local.x;
         } else if (in.kind > 0.5) {
-            c.rgb = blues(0.42 + 0.40 * in.local.x);
+            if (in.kind < 1.5) c.rgb = scheme[int(clamp(in.local.x, 0.0, 1.0) * \(BarColours.tableSize - 1) + 0.5)].rgb;
+            else c.rgb *= 0.55 + 0.45 * min(in.local.x, 1.0);
             float p = fmod(in.local.y, 6.0), w = fwidth(in.local.y);
             c.a *= smoothstep(0.0, w, p) * (1 - smoothstep(4.5, 4.5 + w, p));
         }
@@ -74,6 +75,8 @@ final class SpectrumRenderer {
     private let inFlight = DispatchSemaphore(value: 3)
     private var multisample: MTLTexture?
     private var vertices: [Vertex] = []
+    private var colours = BarColours.blue
+    private var colourTable = BarColours.blue.table
     static let rows = 720                               // 12 seconds
     static let format = MTLPixelFormat.bgra8Unorm
 
@@ -160,13 +163,16 @@ final class SpectrumRenderer {
         let blue = SIMD4<Float>(0.40, 0.655, 0.937, 1), pale = SIMD4<Float>(0.80, 0.89, 1.0, 1)
         let neutral = SIMD4<Float>(0.78, 0.77, 0.74, 0.85), track = SIMD4<Float>(1, 1, 1, 0.045)
 
+        if colours != model.barColours { colours = model.barColours; colourTable = colours.table }
+        func fraction(_ db: Float) -> Float { Float(p.maxY - y(db)) / Float(p.height) }
+
         // The level meters share the spectrum's scale.
         for side in 0..<2 where live.meters.level.count == 2 {
             let m = Metrics.meter(side, size)
             quad(m.minX, m.minY, m.maxX, m.maxY, track)
             quad(m.minX, y(live.meters.level[side]), m.maxX, m.maxY, blue, kind: 1, base: m.maxY, full: m.height)
             let top = live.meters.peak[side]
-            if top > LiveDisplay.bottomDB { quad(m.minX, y(top) - 1, m.maxX, y(top) + 1, pale) }
+            if top > LiveDisplay.bottomDB { quad(m.minX, y(top) - 1, m.maxX, y(top) + 1, colours.peak(at: fraction(top))) }
         }
 
         let waterfallStart = vertices.count
@@ -185,12 +191,15 @@ final class SpectrumRenderer {
 
         case .bars:
             var steps: [CGPoint] = []
+            let reach = CGFloat(max(0.05, fraction(live.colourTop)))      // the height that gets the top colour
             for i in 0..<b.count {
                 let x0 = p.minX + p.width * FrequencyAxis.position(b.low[i]), x1 = p.minX + p.width * FrequencyAxis.position(b.high[i])
                 let gap = min(3, max(1, (x1 - x0) * 0.12)) / 2
-                quad(x0 + gap, y(live.output.level[i]), x1 - gap, p.maxY, blue, kind: 1, base: p.maxY, full: p.height)
+                let pitch = Float(i) / Float(max(1, b.count - 1))
+                quad(x0 + gap, y(live.output.level[i]), x1 - gap, p.maxY, colours.isByPitch ? colours.colour(at: pitch) : blue,
+                     kind: colours.isByPitch ? 3 : 1, base: p.maxY, full: p.height * reach)
                 let top = live.output.peak[i]
-                if top > LiveDisplay.bottomDB { quad(x0 + gap, y(top) - 1, x1 - gap, y(top) + 1, pale) }
+                if top > LiveDisplay.bottomDB { quad(x0 + gap, y(top) - 1, x1 - gap, y(top) + 1, colours.peak(at: colours.isByPitch ? pitch : min(1, fraction(top) / Float(reach)))) }
                 if !original.isEmpty { steps += [CGPoint(x: x0, y: y(original[i])), CGPoint(x: x1, y: y(original[i]))] }
             }
             // The original as a stepped outline.
@@ -252,6 +261,7 @@ final class SpectrumRenderer {
         encoder.setVertexBuffer(buffer, offset: 0, index: 0)
         encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
         encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+        encoder.setFragmentBytes(colourTable, length: MemoryLayout<SIMD4<Float>>.stride * colourTable.count, index: 2)
         encoder.setFragmentTexture(texture, index: 0)
         encoder.setRenderPipelineState(shapes)
         if split > 0 { encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: min(split, count)) }

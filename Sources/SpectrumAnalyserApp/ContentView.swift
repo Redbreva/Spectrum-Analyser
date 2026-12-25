@@ -1,6 +1,18 @@
 import SpectrumCore
 import SwiftUI
 
+/// The list of colour schemes, shared by the window and the View menu.
+struct BarColoursPicker: View {
+    @Bindable var model: AppModel
+    var body: some View {
+        Picker("Bar Colours", selection: $model.barColours) {
+            ForEach(BarColours.allCases, id: \.self) { c in
+                Label { Text(c.title) } icon: { Image(nsImage: c.swatch) }.tag(c)
+            }
+        }.pickerStyle(.inline).labelsHidden()
+    }
+}
+
 struct ContentView: View {
     @Bindable var model: AppModel
     let renderer: SpectrumRenderer?
@@ -51,13 +63,26 @@ struct ContentView: View {
             .fixedSize()
             .help("Which app to listen to and equalise")
 
-            Text(statusLine).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.inkSecond).lineLimit(1)
+            // Drops the less important parts when the window is narrow, instead of cutting a word short.
+            ViewThatFits(in: .horizontal) {
+                ForEach((1...statusParts.count).reversed(), id: \.self) { n in
+                    Text(statusParts.prefix(n).joined(separator: "  ·  ")).lineLimit(1)
+                }
+            }
+            .font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.inkSecond)
             Spacer(minLength: 8)
 
             if model.view == .bars {
                 Picker("Detail", selection: $model.perOctave) {
                     Text("10 bars").tag(1); Text("31 bars").tag(3); Text("62 bars").tag(6); Text("124 bars").tag(12)
                 }.fixedSize().labelsHidden().help("How finely the spectrum is divided")
+                Menu {
+                    BarColoursPicker(model: model)
+                } label: { Image(nsImage: model.barColours.swatch) }
+                .fixedSize().menuIndicator(.hidden)
+                .help("Bar colours: \(model.barColours.title)")
+                .accessibilityLabel("Bar colours")
+                .accessibilityValue(model.barColours.title)
             }
             Menu {
                 Picker("Fall", selection: $model.fall) { ForEach(FallSpeed.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.inline)
@@ -86,15 +111,15 @@ struct ContentView: View {
         return i
     }
 
-    private var statusLine: String {
+    private var statusParts: [String] {
         switch model.status {
-        case .off: return "Off"
-        case .starting: return "Connecting…"
-        case .waitingForApp: return "Waiting"
-        case .failed: return "Not connected"
+        case .off: return ["Off"]
+        case .starting: return ["Connecting…"]
+        case .waitingForApp: return ["Waiting"]
+        case .failed: return ["Not connected"]
         case .listening, .running:
             let rate = (model.sampleRate / 1000).formatted(.number.precision(.fractionLength(0...1)))
-            return "\(model.deviceName)  ·  \(rate) kHz  ·  \(Int((model.delay * 1000).rounded())) ms delay"
+            return [model.deviceName, "\(rate) kHz", "\(Int((model.delay * 1000).rounded())) ms delay"]
         }
     }
 

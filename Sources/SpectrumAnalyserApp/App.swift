@@ -45,6 +45,8 @@ struct SpectrumAnalyserApp: App {
                         Button(v.title) { model.view = v }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
                     }
                     Divider()
+                    Menu("Bar Colours") { BarColoursPicker(model: model) }
+                    Divider()
                 }
                 CommandMenu("Equaliser") {
                     Button(model.isOn ? "Turn Off" : "Turn On") { model.isOn.toggle() }.keyboardShortcut("p", modifiers: [.command, .shift])

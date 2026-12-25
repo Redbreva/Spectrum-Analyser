@@ -24,6 +24,7 @@ enum Snapshot {
             model.apply(Preset.builtIn.first { $0.name == preset }!)
             model.view = view
             model.perOctave = detail
+            if name == "smallest" { model.barColours = .traffic }
             model.pretendToRun()
             guard let renderer = SpectrumRenderer(model: model) else { return false }
 
@@ -59,7 +60,42 @@ enum Snapshot {
             guard let png = bitmap.representation(using: .png, properties: [:]) else { return false }
             do { try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png")) } catch { return false }
         }
-        return true
+        return saveColours(to: folder, options: options)
+    }
+
+    /// One picture showing every colour scheme.
+    private static func saveColours(to folder: String, options: LaunchOptions) -> Bool {
+        let model = AppModel(options: options)
+        model.pretendToRun()
+        guard let renderer = SpectrumRenderer(model: model) else { return false }
+        var music = Music(louder: 1.3)
+        var l = [Float](repeating: 0, count: 800), r = l, ol = l, or = l
+        for _ in 0..<395 {
+            music.next(&l, &r)
+            eq_process(model.engine, l, r, &ol, &or, 800)
+            renderer.update(dt: 1.0 / 60)
+        }
+        let cell = CGSize(width: 620, height: 270), all = BarColours.allCases, rows = (all.count + 1) / 2
+        let size = CGSize(width: cell.width * 2, height: cell.height * CGFloat(rows))
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2,
+                                            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return false }
+        bitmap.size = size
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        NSColor(Theme.panel).setFill()
+        NSRect(origin: .zero, size: size).fill()
+        for (i, c) in all.enumerated() {
+            model.barColours = c
+            guard let picture = renderer.image(size: CGSize(width: cell.width, height: cell.height - 26), scale: 2) else { return false }
+            let x = cell.width * CGFloat(i % 2), y = size.height - cell.height * CGFloat(i / 2 + 1)
+            NSImage(cgImage: picture, size: .zero).draw(in: NSRect(x: x, y: y, width: cell.width, height: cell.height - 26))
+            (c.title as NSString).draw(at: NSPoint(x: x + Metrics.left, y: y + cell.height - 28), withAttributes: [
+                .font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor(Theme.ink)])
+        }
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { return false }
+        return (try? png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("colours.png"))) != nil
     }
 
     // The equaliser panel takes what it is offered up to its limit, sharing with the spectrum.
@@ -69,6 +105,7 @@ enum Snapshot {
 
     /// A simple tune: kick drum, bass line, chords, hi-hat and a little noise.
     private struct Music {
+        var louder: Float = 1
         var t = 0
         var pink: Float = 0
         var seed: UInt64 = 7
@@ -93,8 +130,8 @@ enum Snapshot {
                 pink = pink * 0.97 + n * 0.03
                 let hat = Double(n) * exp(-half * 38) * 0.10
                 let centre = kick + bass + hat + Double(pink) * 0.25 + Double(n) * 0.004
-                l[i] = Float(centre + pad + lead * 0.6)
-                r[i] = Float(centre + pad * 0.85 + lead)
+                l[i] = Float(centre + pad + lead * 0.6) * louder
+                r[i] = Float(centre + pad * 0.85 + lead) * louder
                 t += 1
             }
         }
