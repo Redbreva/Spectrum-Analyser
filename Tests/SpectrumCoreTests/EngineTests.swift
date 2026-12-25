@@ -191,6 +191,58 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(eq_take_limiter_gain(e), 1)
     }
 
+    /// Level of one frequency in a stretch of sound, relative to amplitude 1.
+    private func tone(_ f: Double, _ x: ArraySlice<Float>) -> Double {
+        var re = 0.0, im = 0.0
+        for (k, v) in x.enumerated() { let p = 2 * .pi * f * Double(k) / 48000; re += Double(v) * cos(p); im += Double(v) * sin(p) }
+        return 20 * log10(2 * hypot(re, im) / Double(x.count))
+    }
+
+    private func autoLevelled(_ sliders: [Double]) -> OpaquePointer {
+        let e = engine()
+        let fit = apply(e, .ten, sliders)
+        eq_set_auto_level(e, Float(fit.peakDB))
+        return e
+    }
+    private let bassBoost = [12.0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+    /// Boosting a band the music does not use must not make the rest quieter.
+    func testAutoLevelLeavesSoundAloneUntilItIsNeeded() {
+        let e = autoLevelled(bassBoost); defer { eq_destroy(e) }
+        let x = zip(sine(1000, 0.6, 192_000), sine(31.5, 0.05, 192_000)).map { $0 + $1 }
+        let (l, _) = run(e, x)
+        XCTAssertEqual(tone(1000, l[144_000...]) - tone(1000, x[144_000...]), 0, accuracy: 0.05)
+        XCTAssertEqual(tone(31.5, l[96_000..<192_000]) - tone(31.5, x[96_000..<192_000]), 12, accuracy: 0.1)
+        XCTAssertEqual(eq_auto_reduction(e), 0)
+    }
+
+    /// When the boosted band is loud, only the excess comes off, and the limiter can then rest.
+    func testAutoLevelTakesOffOnlyTheExcess() {
+        let e = autoLevelled(bassBoost); defer { eq_destroy(e) }
+        let x = zip(sine(1000, 0.6, 288_000), sine(31.5, 0.25, 288_000)).map { $0 + $1 }     // peaks at 1.6 once boosted
+        let (l, _) = run(e, x)
+        XCTAssertLessThanOrEqual(l.map(abs).max()!, 1.00001)
+        XCTAssertEqual(eq_auto_reduction(e), 4.1, accuracy: 0.4)
+        _ = eq_take_limiter_gain(e)
+        run(e, x)
+        XCTAssertGreaterThan(eq_take_limiter_gain(e), 0.97)
+    }
+
+    func testAutoLevelLetsGo() {
+        let e = autoLevelled(bassBoost); defer { eq_destroy(e) }
+        run(e, sine(31.5, 0.8, 96_000))
+        let held = eq_auto_reduction(e)
+        XCTAssertGreaterThan(held, 8)
+        run(e, sine(1000, 0.3, 48000 * 4))
+        XCTAssertEqual(eq_auto_reduction(e), held, accuracy: 0.01)            // waits, so quiet moments do not swell
+        run(e, sine(1000, 0.3, 48000 * 12))
+        XCTAssertEqual(eq_auto_reduction(e), held - 4, accuracy: 0.8)         // then eases back
+        _ = apply(e, .ten, [Double](repeating: 0, count: 10))
+        eq_set_auto_level(e, 0)
+        run(e, sine(1000, 0.3, 48000))
+        XCTAssertEqual(eq_auto_reduction(e), 0)                               // sliders down: straight back
+    }
+
     func testListeningIsSilent() {
         let e = engine(); defer { eq_destroy(e) }
         eq_set_output_enabled(e, false)

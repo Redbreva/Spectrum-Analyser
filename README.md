@@ -31,8 +31,10 @@ Needs macOS 14.4 or later. There is no virtual sound card or driver to install, 
 **Blue** is the sound you hear, **grey** is the sound as it arrived, and **amber** is your settings. The
 amber line is the equaliser's true combined response: what it actually does to the sound.
 
-- **Auto Level** turns the sound down by as much as the sliders boost it, so nothing distorts. With it
-  off, a limiter holds back any peaks over full scale and says so.
+- **Auto Level** listens to the result and turns it down only if your settings would push it over full
+  scale, and only as far as needed. Boost a band the music hardly uses and nothing else gets quieter.
+  It shows how much it is taking off, and eases back slowly when it is no longer needed. With it off, a
+  limiter holds back any peaks over full scale and says so.
 - **Sliders blend with their neighbours.** A raised slider also lifts the bands beside it, by half as
   much next door and fading out after that. A slider at 0 adds nothing of its own, so the sound carries
   straight across it between two raised ones. To make a dip there, pull it below 0.

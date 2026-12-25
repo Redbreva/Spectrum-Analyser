@@ -35,6 +35,8 @@ enum Snapshot {
                 renderer.update(dt: 1.0 / 60)
             }
 
+            model.readAutoLevel()
+
             // First pass to find out how big the spectrum is, then again with its picture in place.
             let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
             window.titlebarAppearsTransparent = true

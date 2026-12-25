@@ -66,7 +66,7 @@ struct LaunchOptions {
         let line: [String: Any] = [
             "t": Double(tick) * 0.05, "status": "\(model.status)", "source": model.sourceTitle, "device": model.deviceName,
             "rate": model.sampleRate, "frames": eq_frames(model.engine), "heard": eq_heard_sound(model.engine),
-            "load": Double(eq_load(model.engine)), "needsPermission": model.needsPermission,
+            "auto": Double(eq_auto_reduction(model.engine)), "load": Double(eq_load(model.engine)), "needsPermission": model.needsPermission,
             "in": levels(EQ_HISTORY_INPUT), "out": levels(EQ_HISTORY_OUTPUT),
             "playing": model.apps.filter(\.isPlaying).map(\.id),
         ]

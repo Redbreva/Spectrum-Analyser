@@ -88,7 +88,8 @@ final class AppModel {
     private(set) var fit = EqualiserFit(layout: .ten, sliders: [Double](repeating: 0, count: 10), sampleRate: 48000)
     /// The combined response at evenly spaced points along the frequency axis.
     private(set) var response = [Double](repeating: 0, count: AppModel.responsePoints)
-    private(set) var headroom = 0.0
+    /// How far Auto Level is turning the sound down right now, in whole dB.
+    private(set) var autoReduction = 0
     var level = 0.0 { didSet { if level != oldValue { applyEqualiser() } } }
     var autoLevel = true { didSet { if autoLevel != oldValue { applyEqualiser() } } }
     var bypass = false { didSet { if bypass != oldValue { applyEqualiser() } } }
@@ -271,11 +272,18 @@ final class AppModel {
         }
         if status == .starting, !isBeingAsked, Date().timeIntervalSince(startedConnecting) > 2.5 { isBeingAsked = true }
         if ticks % 4 == 0 {
-            let now = eq_take_limiter_gain(engine) < 0.98 && status == .running
+            // With Auto Level on, the limiter only catches the first peaks while the level settles.
+            let now = eq_take_limiter_gain(engine) < 0.98 && status == .running && !autoLevel
             if now != limiting { limiting = now }
+            readAutoLevel()
         }
         if ticks % 20 == 0 { everySecond() }
         options.report(self, tick: ticks)
+    }
+
+    func readAutoLevel() {
+        let now = Int(eq_auto_reduction(engine).rounded())
+        if now != autoReduction { autoReduction = now }
     }
 
     private func everySecond() {
@@ -353,13 +361,14 @@ final class AppModel {
         fit = EqualiserFit(layout: layout, sliders: gains, sampleRate: sampleRate)
         response = isFlat ? [Double](repeating: 0, count: Self.responsePoints)
                           : FrequencyAxis.points(Self.responsePoints).map(fit.responseDB)
-        headroom = autoLevel ? max(0, response.max()!) : 0
         for l in BandLayout.allCases {
             for i in l.filterFrequencies.indices {
                 eq_set_filter_gain(engine, Int32(l.firstFilter + i), l == layout ? Float(fit.filterGains[i]) : 0)
             }
         }
-        eq_set_preamp(engine, Float(level - headroom))
+        eq_set_preamp(engine, Float(level))
+        // It never needs to take off more than the sliders and Level can add.
+        eq_set_auto_level(engine, autoLevel ? Float(max(0, response.max()! + level)) : 0)
         eq_set_bypass(engine, bypass)
         save()
     }

@@ -31,6 +31,7 @@ struct eq_engine {
     // Controls, written by the app.
     _Atomic float target_db[EQ_MAX_FILTERS];
     _Atomic float preamp_db;
+    _Atomic float auto_most_db;
     _Atomic bool bypass;
     _Atomic bool output_enabled;
     _Atomic int out_left, out_right;
@@ -38,6 +39,8 @@ struct eq_engine {
     // Glides, owned by the audio thread.
     double glide;             // per block
     double preamp, wet, level;
+    double auto_db;           // what Auto Level is taking off
+    double auto_hold;         // seconds left before it may ease back
     double ramp;              // largest change of wet or level per sample
 
     // Look-ahead limiter.
@@ -59,6 +62,7 @@ struct eq_engine {
     _Atomic uint64_t frames;
     _Atomic bool heard;
     _Atomic float limiter_gain;
+    _Atomic float auto_reduction;
     _Atomic float load;
     double ticks_to_seconds;
 
@@ -155,6 +159,9 @@ void eq_set_filter_gain(eq_engine *e, int i, float db) {
 void eq_set_preamp(eq_engine *e, float db) {
     if (isfinite(db)) atomic_store_explicit(&e->preamp_db, db, memory_order_relaxed);
 }
+void eq_set_auto_level(eq_engine *e, float db) {
+    if (isfinite(db)) atomic_store_explicit(&e->auto_most_db, db > 0 ? db : 0, memory_order_relaxed);
+}
 void eq_set_bypass(eq_engine *e, bool b) { atomic_store_explicit(&e->bypass, b, memory_order_relaxed); }
 void eq_set_output_enabled(eq_engine *e, bool on) { atomic_store_explicit(&e->output_enabled, on, memory_order_relaxed); }
 void eq_set_output_channels(eq_engine *e, int l, int r) { atomic_store(&e->out_left, l); atomic_store(&e->out_right, r); }
@@ -190,6 +197,39 @@ static void run_filters(eq_engine *e, double *l, double *r, int n) {
             memset(f->z2, 0, sizeof f->z2);
             f->active = false;
         }
+    }
+}
+
+// Auto Level. Moves down within a few beats of the sound going over full scale, then stays put: it
+// waits before easing back, and does that too slowly to hear, so it settles for a piece of music
+// instead of pumping with it. The limiter deals with the first peaks while this catches up.
+static void ride_level(eq_engine *e, double *l, double *r, int n) {
+    double most = atomic_load_explicit(&e->auto_most_db, memory_order_relaxed);
+    double before = e->auto_db, seconds = n / e->sample_rate;
+    if (most == 0 && before == 0) return;
+
+    double peak = 0;
+    for (int k = 0; k < n; k++) peak = fmax(peak, fmax(fabs(l[k]), fabs(r[k])));
+    double need = peak > 1.0 ? fmin(20.0 * log10(peak), most) : 0.0;
+    if (need > e->auto_db) {
+        e->auto_db += (need - e->auto_db) * (1.0 - exp(-seconds / 0.025));
+        e->auto_hold = 6.0;
+    } else if (e->auto_db > most) {                   // the sliders came down: follow them promptly
+        e->auto_db += (most - e->auto_db) * (1.0 - exp(-seconds / 0.05));
+        if (e->auto_db - most < 0.001) e->auto_db = most;
+    } else if (need > e->auto_db - 0.5) {
+        e->auto_hold = 6.0;                           // still needed
+    } else if (e->auto_hold > 0) {
+        e->auto_hold -= seconds;
+    } else {
+        e->auto_db = fmax(0.0, e->auto_db - 0.4 * seconds);
+    }
+
+    double gain = pow(10.0, -before / 20.0), step = (pow(10.0, -e->auto_db / 20.0) - gain) / n;
+    for (int k = 0; k < n; k++) {
+        gain += step;
+        l[k] *= gain;
+        r[k] *= gain;
     }
 }
 
@@ -252,6 +292,7 @@ void eq_process(eq_engine *e, const float *in_l, const float *in_r, float *out_l
             wr[k] = r * e->preamp;
         }
         run_filters(e, wl, wr, n);
+        ride_level(e, wl, wr, n);
 
         for (int k = 0; k < n; k++) {
             if (e->wet != wet_target)
@@ -276,6 +317,7 @@ void eq_process(eq_engine *e, const float *in_l, const float *in_r, float *out_l
         }
     }
     atomic_store_explicit(&e->frames, written, memory_order_release);
+    atomic_store_explicit(&e->auto_reduction, (float)e->auto_db, memory_order_relaxed);
     if (heard) atomic_store_explicit(&e->heard, true, memory_order_relaxed);
     float seen = atomic_load_explicit(&e->limiter_gain, memory_order_relaxed);
     while ((float)lowest < seen &&
@@ -373,4 +415,5 @@ void eq_read_history(const eq_engine *e, eq_history which, float *left, float *r
 
 bool eq_heard_sound(const eq_engine *e) { return atomic_load_explicit(&e->heard, memory_order_relaxed); }
 float eq_take_limiter_gain(eq_engine *e) { return atomic_exchange(&e->limiter_gain, 1.0f); }
+float eq_auto_reduction(const eq_engine *e) { return atomic_load_explicit(&e->auto_reduction, memory_order_relaxed); }
 float eq_load(const eq_engine *e) { return atomic_load_explicit(&e->load, memory_order_relaxed); }

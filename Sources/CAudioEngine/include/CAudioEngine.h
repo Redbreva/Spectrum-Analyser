@@ -33,6 +33,9 @@ double eq_sample_rate(const eq_engine *e);
 void eq_set_filter_gain(eq_engine *e, int index, float db);
 void eq_set_preamp(eq_engine *e, float db);
 void eq_set_bypass(eq_engine *e, bool bypass);
+/// Auto Level: the most it may turn the equalised sound down, in dB. 0 switches it off. It acts only
+/// when the sound would really go over full scale, and only by as much as that needs.
+void eq_set_auto_level(eq_engine *e, float most_db);
 /// While off, the engine listens and analyses but sends silence to the output.
 void eq_set_output_enabled(eq_engine *e, bool enabled);
 /// Which pair of output channels carries the sound (0-based). Set before starting.
@@ -57,6 +60,8 @@ void eq_read_history(const eq_engine *e, eq_history which, float *left, float *r
 bool eq_heard_sound(const eq_engine *e);
 /// Lowest limiter gain since the last call (1 = untouched). Reading resets it.
 float eq_take_limiter_gain(eq_engine *e);
+/// How far Auto Level is turning the sound down at this moment, in dB (0 or more).
+float eq_auto_reduction(const eq_engine *e);
 /// Share of the available time the callback is using, 0...1.
 float eq_load(const eq_engine *e);
 /// Delay the limiter's look-ahead adds, in frames.

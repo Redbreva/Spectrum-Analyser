@@ -126,9 +126,9 @@ struct ContentView: View {
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.warning)
                     .help("The sound is louder than full scale, so peaks are being held back. Lower Level, or turn on Auto Level.")
             }
-            Toggle(model.autoLevel && model.headroom >= 0.05 && !model.bypass ? "Auto Level \(signedDB(-model.headroom))" : "Auto Level", isOn: $model.autoLevel)
+            Toggle(model.autoLevel && model.autoReduction > 0 && !model.bypass ? "Auto Level −\(model.autoReduction) dB" : "Auto Level", isOn: $model.autoLevel)
                 .toggleStyle(.checkbox).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.inkSecond)
-                .help("Turns the sound down by as much as the sliders boost it, so that nothing distorts")
+                .help("Turns the sound down only when your settings would make it distort, and only as far as needed")
             Picker("Sliders", selection: Binding(get: { model.layout }, set: { model.setLayout($0) })) {
                 ForEach(BandLayout.allCases, id: \.self) { Text($0.title).tag($0) }
             }.pickerStyle(.segmented).labelsHidden().fixedSize()
