@@ -1,0 +1,100 @@
+import AppKit
+import CAudioEngine
+import SpectrumCore
+import SwiftUI
+
+/// Pictures of the window for the documentation, made with invented music so that no sound,
+/// permission or screen recording is needed.
+@MainActor
+enum Snapshot {
+    static func save(to folder: String, options: LaunchOptions) -> Bool {
+        _ = NSApplication.shared
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let shots: [(String, SpectrumView, BandLayout, String, Int, CGSize)] = [
+            ("bars", .bars, .ten, "Loudness", 3, CGSize(width: 1240, height: 780)),
+            ("curve", .curve, .thirtyOne, "Vocal Clarity", 3, CGSize(width: 1240, height: 780)),
+            ("waterfall", .waterfall, .ten, "Bass Boost", 3, CGSize(width: 1240, height: 780)),
+            ("smallest", .bars, .thirtyOne, "Rock", 12, CGSize(width: 900, height: 600)),
+            ("flat", .bars, .ten, "Flat", 6, CGSize(width: 1240, height: 780)),
+        ]
+        for (name, view, layout, preset, detail, size) in shots {
+            let model = AppModel(options: options)
+            model.setLayout(layout)
+            model.apply(Preset.builtIn.first { $0.name == preset }!)
+            model.view = view
+            model.perOctave = detail
+            model.pretendToRun()
+            guard let renderer = SpectrumRenderer(model: model) else { return false }
+
+            var music = Music()
+            var l = [Float](repeating: 0, count: 800), r = l, ol = l, or = l      // one 60th of a second
+            for _ in 0..<810 {
+                music.next(&l, &r)
+                eq_process(model.engine, l, r, &ol, &or, 800)
+                renderer.update(dt: 1.0 / 60)
+            }
+
+            // First pass to find out how big the spectrum is, then again with its picture in place.
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            let height = size.height - 8 - 14 - 30 - 26 - 30 - Snapshot.equaliserHeight(size)
+            let picture = renderer.image(size: CGSize(width: size.width - 28, height: height), scale: 2)
+            let host = NSHostingView(rootView: ContentView(model: model, renderer: renderer, still: picture))
+            host.sizingOptions = []
+            window.contentView = host
+            window.setContentSize(size)
+            window.layoutIfNeeded()
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            let scale = 2
+            guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale,
+                                                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return false }
+            bitmap.size = size
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            guard let png = bitmap.representation(using: .png, properties: [:]) else { return false }
+            do { try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png")) } catch { return false }
+        }
+        return true
+    }
+
+    // The equaliser panel takes what it is offered up to its limit, sharing with the spectrum.
+    private static func equaliserHeight(_ size: CGSize) -> CGFloat {
+        min(280, max(190, (size.height - 108) / 2))
+    }
+
+    /// A simple tune: kick drum, bass line, chords, hi-hat and a little noise.
+    private struct Music {
+        var t = 0
+        var pink: Float = 0
+        var seed: UInt64 = 7
+        mutating func noise() -> Float {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Float(Int32(truncatingIfNeeded: seed >> 32)) / Float(Int32.max)
+        }
+        mutating func next(_ l: inout [Float], _ r: inout [Float]) {
+            let chords: [[Double]] = [[220, 261.6, 329.6], [174.6, 220, 261.6], [130.8, 164.8, 196], [196, 246.9, 293.7]]
+            for i in l.indices {
+                let s = Double(t) / 48000, beat = s.truncatingRemainder(dividingBy: 0.5), half = s.truncatingRemainder(dividingBy: 0.25)
+                let chord = chords[Int(s / 2) % 4]
+                func wave(_ f: Double, _ harmonics: Int, _ fall: Double) -> Double {
+                    (1...harmonics).reduce(0) { $0 + sin(2 * .pi * f * Double($1) * s) / pow(Double($1), fall) }
+                }
+                let kick = sin(2 * .pi * (48 * beat - 6 * exp(-beat * 30))) * exp(-beat * 9) * 0.5
+                let bass = wave(chord[0] / 4, 8, 1.4) * 0.16
+                var pad = 0.0
+                for (k, f) in chord.enumerated() { pad += wave(f * (1 + 0.001 * Double(k)), 24, 1.15) * 0.035 }
+                let lead = wave(chord[Int(s / 0.25) % 3] * 4, 10, 1.3) * exp(-half * 7) * 0.07
+                let n = noise()
+                pink = pink * 0.97 + n * 0.03
+                let hat = Double(n) * exp(-half * 38) * 0.10
+                let centre = kick + bass + hat + Double(pink) * 0.25 + Double(n) * 0.004
+                l[i] = Float(centre + pad + lead * 0.6)
+                r[i] = Float(centre + pad * 0.85 + lead)
+                t += 1
+            }
+        }
+    }
+}

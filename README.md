@@ -1,0 +1,75 @@
+# Spectrum Analyser
+
+A graphic equaliser and spectrum analyser for the Mac. It listens to the sound any app is playing (or
+all of them at once), shows it as it happens, and lets you reshape it before it reaches your speakers.
+
+![The main window](docs/bars.png)
+
+*The pictures here use music made up by the app itself.*
+
+Needs macOS 14.4 or later. There is no virtual sound card or driver to install, and no third-party code.
+
+## Using it
+
+1. Open the app. The first time, macOS asks whether it may record system audio: choose **Allow**. Sound
+   is analysed as it passes through; nothing is recorded or sent anywhere.
+2. Play some music. **All apps** listens to everything; the menu beside the power button picks one app
+   and leaves the others alone.
+3. Move the sliders. Each one sits directly under the part of the spectrum it changes.
+
+| To do this | Do this |
+|---|---|
+| Change one band | Drag its slider |
+| Draw a shape across several | Hold Shift and drag across them |
+| Return a slider to 0 | Double-click it |
+| Return them all to 0 | **Flat**, or ⌘0 |
+| Compare with the original | The **Equaliser** switch, or ⌘B |
+| Change the view | ⌘1 Bars, ⌘2 Curve, ⌘3 Waterfall |
+| Read a frequency, note and level | Point at the spectrum |
+| Leave the Mac's sound alone | The power button, or ⇧⌘P |
+
+**Blue** is the sound you hear, **grey** is the sound as it arrived, and **amber** is your settings. The
+amber line is the equaliser's true combined response, and it passes through every slider.
+
+- **Auto Level** turns the sound down by as much as the sliders boost it, so nothing distorts. With it
+  off, a limiter holds back any peaks over full scale and says so.
+- **10 or 31 bands**: an octave each, or a third of one. Changing over keeps the shape.
+- **Presets**: 14 built in, and you can save your own.
+- Closing the window quits the app and puts the original sound back. Minimise it to keep equalising.
+
+![Curve view with 31 bands](docs/curve.png)
+
+![Waterfall view](docs/waterfall.png)
+
+## Good to know
+
+- The sound is delayed by about 23 ms at 48 kHz, which is too little to notice with video.
+- It follows the output chosen in System Settings › Sound, including when you plug in headphones.
+  Multi-Output and Aggregate devices are not supported.
+- Some apps may protect their sound from being shared; those would show as silence.
+- If nothing arrives, look in System Settings › Privacy & Security › Screen & System Audio Recording,
+  under **System Audio Recording Only**. Without permission the app never mutes anything, so your sound
+  carries on as normal.
+
+## Building
+
+```
+./bundle_app.sh     # builds the app
+./run_tests.sh      # runs the tests
+```
+
+Everything is built in `~/Developer/Builds/Spectrum-Analyser`, never in this folder.
+`SPECTRUM_BUILD_DIR` changes that.
+
+| Folder | What is in it |
+|---|---|
+| `Sources/CAudioEngine` | The real-time sound path, in C: filters, limiter, Core Audio callback |
+| `Sources/SpectrumCore` | Equaliser maths, presets and frequency analysis |
+| `Sources/SpectrumAnalyserApp` | The connection to other apps' sound, the window, and the Metal drawing |
+| `Tests` | Checks that what comes out matches what is drawn |
+
+The app is signed locally, not with an Apple developer certificate. Its signature names it by identifier
+so that macOS remembers the sound permission between builds.
+
+`LaunchOptions.swift` lists the command-line switches for making the pictures above and for measuring
+live sound.

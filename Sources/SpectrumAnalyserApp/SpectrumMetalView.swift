@@ -1,0 +1,340 @@
+import AppKit
+import Metal
+import QuartzCore
+import SpectrumCore
+import SwiftUI
+
+/// Draws the moving parts of the picture: spectrum, waterfall and level meters.
+@MainActor
+final class SpectrumRenderer {
+    private struct Vertex {
+        var position: SIMD2<Float>      // points, y down
+        var local: SIMD2<Float>         // y: height above the baseline in points; x: fraction of full height
+        var colour: SIMD4<Float>
+        var kind: Float                 // 0 plain, 1 segmented bar, 2 fading fill
+        var pad: Float = 0
+        var pad2: SIMD2<Float> = .zero
+    }
+    private struct Uniforms { var size: SIMD2<Float>; var newest: Float; var rows: Float }
+
+    static let shader = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct Vertex { float2 position; float2 local; float4 colour; float kind; float pad; float2 pad2; };
+    struct Uniforms { float2 size; float newest; float rows; };
+    struct Varying { float4 position [[position]]; float2 local; float4 colour; float kind; };
+
+    vertex Varying shape_vertex(uint id [[vertex_id]], const device Vertex *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+        Vertex a = v[id];
+        Varying o;
+        o.position = float4(a.position.x / u.size.x * 2 - 1, 1 - a.position.y / u.size.y * 2, 0, 1);
+        o.local = a.local; o.colour = a.colour; o.kind = a.kind;
+        return o;
+    }
+
+    // One hue, dark to light: brighter always means louder.
+    static float3 blues(float t) {
+        const float3 c[5] = { float3(0.055, 0.063, 0.078), float3(0.055, 0.157, 0.314), float3(0.125, 0.373, 0.722),
+                              float3(0.400, 0.655, 0.937), float3(0.910, 0.957, 1.0) };
+        float x = clamp(t, 0.0, 1.0) * 4;
+        int i = min(int(x), 3);
+        return mix(c[i], c[i + 1], x - i);
+    }
+
+    fragment float4 shape_fragment(Varying in [[stage_in]]) {
+        float4 c = in.colour;
+        if (in.kind > 1.5) {
+            c.a *= 0.10 + 0.55 * in.local.x;
+        } else if (in.kind > 0.5) {
+            c.rgb = blues(0.42 + 0.40 * in.local.x);
+            float p = fmod(in.local.y, 6.0), w = fwidth(in.local.y);
+            c.a *= smoothstep(0.0, w, p) * (1 - smoothstep(4.5, 4.5 + w, p));
+        }
+        return float4(c.rgb * c.a, c.a);
+    }
+
+    fragment float4 waterfall_fragment(Varying in [[stage_in]], constant Uniforms &u [[buffer(1)]],
+                                       texture2d<float> t [[texture(0)]]) {
+        constexpr sampler s(filter::linear, s_address::clamp_to_edge, t_address::repeat);
+        float age = in.local.y;                         // rows since the newest
+        float row = fmod(u.newest - age + 2 * u.rows, u.rows);
+        return float4(blues(t.sample(s, float2(in.local.x, (row + 0.5) / u.rows)).r), 1);
+    }
+    """
+
+    let device: MTLDevice
+    let live: LiveDisplay
+    private unowned let model: AppModel
+    private let queue: MTLCommandQueue
+    private let shapes: MTLRenderPipelineState, waterfall: MTLRenderPipelineState
+    private let texture: MTLTexture
+    private var newest = 0
+    private var buffers: [MTLBuffer] = []
+    private var nextBuffer = 0
+    private let inFlight = DispatchSemaphore(value: 3)
+    private var multisample: MTLTexture?
+    private var vertices: [Vertex] = []
+    static let rows = 720                               // 12 seconds
+    static let format = MTLPixelFormat.bgra8Unorm
+
+    init?(model: AppModel) {
+        guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue() else { return nil }
+        device = d; queue = q
+        self.model = model
+        live = LiveDisplay(model: model)
+        do {
+            let library = try d.makeLibrary(source: Self.shader, options: nil)
+            func pipeline(_ fragment: String) throws -> MTLRenderPipelineState {
+                let p = MTLRenderPipelineDescriptor()
+                p.vertexFunction = library.makeFunction(name: "shape_vertex")
+                p.fragmentFunction = library.makeFunction(name: fragment)
+                p.rasterSampleCount = 4
+                let c = p.colorAttachments[0]!
+                c.pixelFormat = Self.format
+                c.isBlendingEnabled = true
+                c.sourceRGBBlendFactor = .one
+                c.sourceAlphaBlendFactor = .one
+                c.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                return try d.makeRenderPipelineState(descriptor: p)
+            }
+            shapes = try pipeline("shape_fragment")
+            waterfall = try pipeline("waterfall_fragment")
+        } catch {
+            NSLog("Spectrum Analyser: %@", "\(error)")
+            return nil
+        }
+        let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: LiveDisplay.waterfallColumns, height: Self.rows, mipmapped: false)
+        t.storageMode = .shared
+        guard let tex = d.makeTexture(descriptor: t) else { return nil }
+        texture = tex
+        let blank = [UInt8](repeating: 0, count: LiveDisplay.waterfallColumns * Self.rows)
+        tex.replace(region: MTLRegionMake2D(0, 0, LiveDisplay.waterfallColumns, Self.rows), mipmapLevel: 0, withBytes: blank, bytesPerRow: LiveDisplay.waterfallColumns)
+        for _ in 0..<3 {
+            guard let b = d.makeBuffer(length: 24_000 * MemoryLayout<Vertex>.stride, options: .storageModeShared) else { return nil }
+            buffers.append(b)
+        }
+    }
+
+    func update(dt: Double) {
+        live.update(dt: dt)
+        for r in live.newRows {
+            newest = (newest + 1) % Self.rows
+            texture.replace(region: MTLRegionMake2D(0, newest, LiveDisplay.waterfallColumns, 1), mipmapLevel: 0,
+                            withBytes: r, bytesPerRow: LiveDisplay.waterfallColumns)
+        }
+    }
+
+    // MARK: Shapes
+
+    private func quad(_ x0: CGFloat, _ y0: CGFloat, _ x1: CGFloat, _ y1: CGFloat, _ c: SIMD4<Float>, kind: Float = 0, base: CGFloat = 0, full: CGFloat = 1) {
+        func v(_ x: CGFloat, _ y: CGFloat) -> Vertex {
+            Vertex(position: [Float(x), Float(y)], local: [Float((base - y) / full), Float(base - y)], colour: c, kind: kind)
+        }
+        let a = v(x0, y0), b = v(x1, y0), d = v(x0, y1), e = v(x1, y1)
+        vertices += [a, b, d, b, e, d]
+    }
+
+    private func line(_ points: [CGPoint], width: CGFloat, _ c: SIMD4<Float>) {
+        guard points.count > 1 else { return }
+        var edge: [(CGPoint, CGPoint)] = []
+        for i in points.indices {
+            let a = points[max(0, i - 1)], b = points[min(points.count - 1, i + 1)]
+            let dx = b.x - a.x, dy = b.y - a.y, k = width / 2 / max(0.001, hypot(dx, dy))
+            let p = points[i]
+            edge.append((CGPoint(x: p.x - dy * k, y: p.y + dx * k), CGPoint(x: p.x + dy * k, y: p.y - dx * k)))
+        }
+        func v(_ p: CGPoint) -> Vertex { Vertex(position: [Float(p.x), Float(p.y)], local: .zero, colour: c, kind: 0) }
+        for i in 1..<edge.count {
+            let (a, b) = edge[i - 1], (d, e) = edge[i]
+            vertices += [v(a), v(b), v(d), v(b), v(e), v(d)]
+        }
+    }
+
+    private func build(_ size: CGSize) -> Int {
+        vertices.removeAll(keepingCapacity: true)
+        let p = Metrics.plot(size)
+        let span = CGFloat(LiveDisplay.topDB - LiveDisplay.bottomDB)
+        func y(_ db: Float) -> CGFloat { p.maxY - p.height * min(max(CGFloat(db - LiveDisplay.bottomDB) / span, 0), 1) }
+
+        let blue = SIMD4<Float>(0.40, 0.655, 0.937, 1), pale = SIMD4<Float>(0.80, 0.89, 1.0, 1)
+        let neutral = SIMD4<Float>(0.78, 0.77, 0.74, 0.85), track = SIMD4<Float>(1, 1, 1, 0.045)
+
+        // The level meters share the spectrum's scale.
+        for side in 0..<2 where live.meters.level.count == 2 {
+            let m = Metrics.meter(side, size)
+            quad(m.minX, m.minY, m.maxX, m.maxY, track)
+            quad(m.minX, y(live.meters.level[side]), m.maxX, m.maxY, blue, kind: 1, base: m.maxY, full: m.height)
+            let top = live.meters.peak[side]
+            if top > LiveDisplay.bottomDB { quad(m.minX, y(top) - 1, m.maxX, y(top) + 1, pale) }
+        }
+
+        let waterfallStart = vertices.count
+        let b = live.bands
+        guard live.output.level.count == b.count else { return waterfallStart }
+        let original = live.showsOriginal && live.original.level.count == b.count ? live.original.level : []
+
+        switch model.view {
+        case .waterfall:
+            let shown = Float(Self.rows - 8)
+            func v(_ x: CGFloat, _ yy: CGFloat, _ u: Float, _ age: Float) -> Vertex {
+                Vertex(position: [Float(x), Float(yy)], local: [u, age], colour: .zero, kind: 0)
+            }
+            let a = v(p.minX, p.minY, 0, 0), c = v(p.maxX, p.minY, 1, 0), d = v(p.minX, p.maxY, 0, shown), e = v(p.maxX, p.maxY, 1, shown)
+            vertices += [a, c, d, c, e, d]
+
+        case .bars:
+            var steps: [CGPoint] = []
+            for i in 0..<b.count {
+                let x0 = p.minX + p.width * FrequencyAxis.position(b.low[i]), x1 = p.minX + p.width * FrequencyAxis.position(b.high[i])
+                let gap = min(3, max(1, (x1 - x0) * 0.12)) / 2
+                quad(x0 + gap, y(live.output.level[i]), x1 - gap, p.maxY, blue, kind: 1, base: p.maxY, full: p.height)
+                let top = live.output.peak[i]
+                if top > LiveDisplay.bottomDB { quad(x0 + gap, y(top) - 1, x1 - gap, y(top) + 1, pale) }
+                if !original.isEmpty { steps += [CGPoint(x: x0, y: y(original[i])), CGPoint(x: x1, y: y(original[i]))] }
+            }
+            // The original as a stepped outline.
+            for i in stride(from: 0, to: steps.count, by: 2) {
+                quad(steps[i].x, steps[i].y - 0.75, steps[i + 1].x, steps[i].y + 0.75, neutral)
+                if i + 2 < steps.count {
+                    let a = min(steps[i].y, steps[i + 2].y), c = max(steps[i].y, steps[i + 2].y)
+                    quad(steps[i + 1].x - 0.5, a, steps[i + 1].x + 0.5, c, neutral * [1, 1, 1, 0.6])
+                }
+            }
+
+        case .curve:
+            func path(_ v: [Float]) -> [CGPoint] {
+                v.indices.map { CGPoint(x: p.minX + p.width * FrequencyAxis.position(b.centre[$0]), y: y(v[$0])) }
+            }
+            let out = path(live.output.level)
+            func v(_ q: CGPoint) -> Vertex {
+                Vertex(position: [Float(q.x), Float(q.y)], local: [Float((p.maxY - q.y) / p.height), 0], colour: blue * [0.55, 0.65, 0.85, 1], kind: 2)
+            }
+            for i in 1..<out.count {
+                let a = out[i - 1], c = out[i], d = CGPoint(x: a.x, y: p.maxY), e = CGPoint(x: c.x, y: p.maxY)
+                vertices += [v(a), v(c), v(d), v(c), v(e), v(d)]
+            }
+            // One faint line at a time: the original if it is showing, otherwise the recent peaks.
+            if !original.isEmpty { line(path(original), width: 1.5, neutral) }
+            else { line(path(live.output.peak), width: 1, pale * [1, 1, 1, 0.45]) }
+            line(out, width: 2, blue)
+        }
+        return waterfallStart
+    }
+
+    /// Draws into target; size is in points, scale is pixels per point.
+    func draw(to target: MTLTexture, size: CGSize, present: CAMetalDrawable? = nil, wait: Bool = false) {
+        inFlight.wait()
+        let split = build(size)
+        let buffer = buffers[nextBuffer]
+        nextBuffer = (nextBuffer + 1) % buffers.count
+        let count = min(vertices.count, buffer.length / MemoryLayout<Vertex>.stride)
+        vertices.withUnsafeBytes { buffer.contents().copyMemory(from: $0.baseAddress!, byteCount: count * MemoryLayout<Vertex>.stride) }
+
+        if multisample?.width != target.width || multisample?.height != target.height {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.format, width: target.width, height: target.height, mipmapped: false)
+            d.textureType = .type2DMultisample
+            d.sampleCount = 4
+            d.storageMode = .memoryless
+            d.usage = .renderTarget
+            multisample = device.makeTexture(descriptor: d)
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = multisample
+        pass.colorAttachments[0].resolveTexture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .multisampleResolve
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        guard let commands = queue.makeCommandBuffer(), let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else {
+            inFlight.signal(); return
+        }
+        var u = Uniforms(size: [Float(size.width), Float(size.height)], newest: Float(newest), rows: Float(Self.rows))
+        encoder.setVertexBuffer(buffer, offset: 0, index: 0)
+        encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+        encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+        encoder.setFragmentTexture(texture, index: 0)
+        encoder.setRenderPipelineState(shapes)
+        if split > 0 { encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: min(split, count)) }
+        if count > split {
+            if model.view == .waterfall { encoder.setRenderPipelineState(waterfall) }
+            encoder.drawPrimitives(type: .triangle, vertexStart: split, vertexCount: count - split)
+        }
+        encoder.endEncoding()
+        if let present { commands.present(present) }
+        let done = inFlight
+        commands.addCompletedHandler { _ in done.signal() }
+        commands.commit()
+        if wait { commands.waitUntilCompleted() }
+    }
+
+    func image(size: CGSize, scale: CGFloat) -> CGImage? {
+        let w = Int(size.width * scale), h = Int(size.height * scale)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.format, width: w, height: h, mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .shared
+        guard let t = device.makeTexture(descriptor: d) else { return nil }
+        draw(to: t, size: size, wait: true)
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        t.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        return CGContext(data: &bytes, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info)?.makeImage()
+    }
+}
+
+/// Hosts the renderer, in step with the screen's own refresh.
+final class SpectrumNSView: NSView {
+    let renderer: SpectrumRenderer
+    private let metal = CAMetalLayer()
+    private var link: CADisplayLink?
+    private var last = 0.0
+
+    init(renderer: SpectrumRenderer) {
+        self.renderer = renderer
+        super.init(frame: .zero)
+        wantsLayer = true
+        metal.device = renderer.device
+        metal.pixelFormat = SpectrumRenderer.format
+        metal.isOpaque = false
+        metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func makeBackingLayer() -> CALayer { metal }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }      // the pointer belongs to the overlay
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        link?.invalidate()
+        link = nil
+        guard window != nil else { return }
+        resize()
+        let l = displayLink(target: self, selector: #selector(frame(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+    override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); resize() }
+    override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); resize() }
+
+    private func resize() {
+        let s = window?.backingScaleFactor ?? 2
+        metal.contentsScale = s
+        metal.drawableSize = CGSize(width: max(1, bounds.width * s), height: max(1, bounds.height * s))
+    }
+
+    @objc private func frame(_ link: CADisplayLink) {
+        guard window?.occlusionState.contains(.visible) == true, bounds.width > 1 else { last = 0; return }
+        let now = link.timestamp
+        let dt = last == 0 ? 1.0 / 60 : min(0.1, now - last)
+        last = now
+        renderer.update(dt: dt)
+        guard let drawable = metal.nextDrawable() else { return }
+        renderer.draw(to: drawable.texture, size: bounds.size, present: drawable)
+    }
+}
+
+struct SpectrumMetalView: NSViewRepresentable {
+    let renderer: SpectrumRenderer
+    func makeNSView(context: Context) -> SpectrumNSView { SpectrumNSView(renderer: renderer) }
+    func updateNSView(_ view: SpectrumNSView, context: Context) {}
+}

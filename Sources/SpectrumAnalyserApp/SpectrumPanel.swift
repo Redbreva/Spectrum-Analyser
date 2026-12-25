@@ -1,0 +1,159 @@
+import SpectrumCore
+import SwiftUI
+
+/// The spectrum: moving parts drawn by Metal, with the scales, pointer readout and messages on top.
+struct SpectrumPanel: View {
+    let model: AppModel
+    let renderer: SpectrumRenderer?
+    var still: CGImage?                       // a finished picture, used for documentation
+    @State private var pointer: CGPoint?
+
+    var body: some View {
+        GeometryReader { g in
+            let plot = Metrics.plot(g.size)
+            ZStack(alignment: .topLeading) {
+                if model.view != .waterfall { Canvas { c, _ in grid(&c, plot) } }
+                if let still { Image(decorative: still, scale: 2).resizable() }
+                else if let renderer { SpectrumMetalView(renderer: renderer) }
+                else { Text("This Mac’s graphics could not be started.").foregroundStyle(Theme.ink).position(x: plot.midX, y: plot.midY) }
+                Canvas { c, size in scales(&c, plot, size) }.allowsHitTesting(false)
+                if model.view != .waterfall { legend.padding(.top, Metrics.top + 8).frame(width: plot.maxX - 10, alignment: .trailing) }
+                message.frame(width: plot.width, height: plot.height).offset(x: plot.minX, y: plot.minY)
+                Color.clear.contentShape(Rectangle())
+                    .frame(width: plot.width, height: plot.height)
+                    .onContinuousHover(coordinateSpace: .named("spectrum")) { phase in
+                        if case .active(let p) = phase, plot.contains(p) { pointer = p } else { pointer = nil }
+                    }
+                    .offset(x: plot.minX, y: plot.minY)
+                    .allowsHitTesting(!showsButton)
+                if let p = pointer { readout(p, plot) }
+            }
+            .coordinateSpace(name: "spectrum")
+        }
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.edge))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Spectrum")
+    }
+
+    private func y(_ db: Double, _ plot: CGRect) -> CGFloat {
+        plot.minY + plot.height * (Double(LiveDisplay.topDB) - db) / Double(LiveDisplay.topDB - LiveDisplay.bottomDB)
+    }
+
+    private func grid(_ c: inout GraphicsContext, _ plot: CGRect) {
+        for db in stride(from: 0.0, through: -80, by: -10) {
+            c.stroke(Path { $0.move(to: CGPoint(x: plot.minX, y: y(db, plot))); $0.addLine(to: CGPoint(x: plot.maxX, y: y(db, plot))) },
+                     with: .color(db == -80 ? Theme.gridStrong : Theme.grid), lineWidth: 1)
+        }
+        for f in BandLayout.ten.frequencies {
+            let x = plot.minX + plot.width * FrequencyAxis.position(f)
+            c.stroke(Path { $0.move(to: CGPoint(x: x, y: plot.minY)); $0.addLine(to: CGPoint(x: x, y: plot.maxY)) }, with: .color(Theme.grid.opacity(0.6)), lineWidth: 1)
+        }
+    }
+
+    private func scales(_ c: inout GraphicsContext, _ plot: CGRect, _ size: CGSize) {
+        func text(_ s: String, _ p: CGPoint, _ anchor: UnitPoint, _ colour: Color = Theme.inkThird) {
+            c.draw(Text(s).font(Theme.label).foregroundStyle(colour), at: p, anchor: anchor)
+        }
+        if model.view == .waterfall {
+            let seconds = Double(SpectrumRenderer.rows - 8) / LiveDisplay.waterfallRowsPerSecond
+            text("now", CGPoint(x: plot.minX - 8, y: plot.minY + 5), .trailing)
+            for s in stride(from: 2.0, through: 10, by: 2) {
+                text("\(Int(s)) s", CGPoint(x: plot.minX - 8, y: plot.minY + plot.height * s / seconds), .trailing)
+            }
+        } else {
+            for db in stride(from: 0, through: -80, by: -10) {
+                text(db == 0 ? "0 dB" : "\(db)".replacingOccurrences(of: "-", with: "−"), CGPoint(x: plot.minX - 8, y: y(Double(db), plot)), .trailing)
+            }
+        }
+        for f in BandLayout.ten.frequencies {
+            text(shortFrequency(f), CGPoint(x: plot.minX + plot.width * FrequencyAxis.position(f), y: plot.maxY + 12), .center)
+        }
+        text("Hz", CGPoint(x: plot.minX - 8, y: plot.maxY + 12), .trailing)
+        for side in 0..<2 {
+            text(side == 0 ? "L" : "R", CGPoint(x: Metrics.meter(side, size).midX, y: plot.maxY + 12), .center)
+        }
+    }
+
+    private var legend: some View {
+        HStack(spacing: 14) {
+            key("Output") { RoundedRectangle(cornerRadius: 1.5).fill(Theme.sound).frame(width: 12, height: 8) }
+            if model.showOriginal && model.isChangingSound {
+                key("Original") { Rectangle().fill(Theme.original).frame(width: 14, height: 1.5) }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func key<S: View>(_ name: String, @ViewBuilder _ swatch: () -> S) -> some View {
+        HStack(spacing: 6) { swatch(); Text(name).font(.system(size: 11)).foregroundStyle(Theme.inkSecond) }
+    }
+
+    private func readout(_ p: CGPoint, _ plot: CGRect) -> some View {
+        let f = FrequencyAxis.frequency(at: (p.x - plot.minX) / plot.width)
+        let onLeft = p.x > plot.maxX - 170
+        return ZStack(alignment: .topLeading) {
+            Rectangle().fill(Color.white.opacity(0.35)).frame(width: 1, height: plot.height).offset(x: p.x, y: plot.minY)
+            TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+                HStack(spacing: 10) {
+                    Text(f >= 1000 ? String(format: "%.2f kHz", f / 1000) : String(format: "%.0f Hz", f)).foregroundStyle(Theme.ink)
+                    Text(noteName(f)).foregroundStyle(Theme.inkSecond)
+                    if model.view != .waterfall, let db = renderer?.live.level(at: f) {
+                        Text(db <= LiveDisplay.bottomDB ? "quiet" : String(format: "%.0f dB", db)).foregroundStyle(Theme.ink)
+                    }
+                }
+                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                .padding(.horizontal, 9).padding(.vertical, 5)
+                .background(Color(white: 0.16), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.edge))
+                .fixedSize()
+            }
+            .frame(width: 160, alignment: onLeft ? .trailing : .leading)
+            .offset(x: onLeft ? p.x - 170 : p.x + 10, y: max(plot.minY + 4, min(p.y - 34, plot.maxY - 30)))
+        }
+        .allowsHitTesting(false)
+    }
+
+    // MARK: Messages
+
+    private var showsButton: Bool {
+        if case .failed = model.status { return true }
+        return model.status == .off || model.needsPermission
+    }
+
+    @ViewBuilder private var message: some View {
+        if still == nil {
+            switch model.status {
+            case .off:
+                note("Off", "Your Mac’s sound is untouched.") { Button("Turn On") { model.isOn = true }.keyboardShortcut(.defaultAction) }
+            case .waitingForApp:
+                note("Waiting for \(model.sourceTitle)", "It will connect as soon as the app is open.") {}
+            case .listening where model.needsPermission:
+                note("Nothing is arriving",
+                     "If music is playing now, macOS is not sharing it. Allow Spectrum Analyser under “System Audio Recording Only”, then quit and reopen the app. Until then your sound plays as normal.") {
+                    Button("Open Privacy Settings") { model.openPrivacySettings() }
+                }
+            case .listening:
+                note("Ready", "Play some music in \(model.sourceID == nil ? "any app" : model.sourceTitle).") {}
+            case .failed(let why):
+                note("Not connected", why) { Button("Try Again") { model.reconnect() } }
+            case .starting where model.isBeingAsked:
+                note("Waiting for permission", "macOS is asking whether Spectrum Analyser may listen to the sound from your apps. Choose Allow to connect.") {}
+            case .starting, .running:
+                EmptyView()
+            }
+        }
+    }
+
+    private func note<B: View>(_ title: String, _ detail: String, @ViewBuilder _ button: () -> B) -> some View {
+        VStack(spacing: 8) {
+            Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.ink)
+            Text(detail).font(.system(size: 13)).foregroundStyle(Theme.inkSecond).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            button().padding(.top, 6)
+        }
+        .frame(maxWidth: 380)
+        .padding(20)
+        .background(Theme.panel.opacity(0.9), in: RoundedRectangle(cornerRadius: 10))
+    }
+}

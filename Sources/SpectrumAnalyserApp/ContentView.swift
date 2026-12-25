@@ -1,0 +1,144 @@
+import SpectrumCore
+import SwiftUI
+
+struct ContentView: View {
+    @Bindable var model: AppModel
+    let renderer: SpectrumRenderer?
+    var still: CGImage?
+    @State private var naming = false
+    @State private var newName = ""
+
+    var body: some View {
+        VStack(spacing: 10) {
+            soundBar
+            SpectrumPanel(model: model, renderer: renderer, still: still)
+            equaliserBar
+            EqualiserPanel(model: model).frame(minHeight: 190, idealHeight: 230, maxHeight: 280)
+        }
+        .padding(EdgeInsets(top: 8, leading: 14, bottom: 14, trailing: 14))
+        .frame(minWidth: 900, minHeight: 600)
+        .background(Theme.window)
+        .ignoresSafeArea()
+        .preferredColorScheme(.dark)
+        .tint(Theme.sound)
+        .alert("Save Preset", isPresented: $naming) {
+            TextField("Name", text: $newName)
+            Button("Save") { model.savePreset(named: newName) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("A preset with the same name is replaced.") }
+    }
+
+    // MARK: Sound
+
+    private var soundBar: some View {
+        HStack(spacing: 12) {
+            Button { model.isOn.toggle() } label: {
+                Image(systemName: "power").font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(model.isOn ? Theme.window : Theme.inkSecond)
+                    .frame(width: 26, height: 26)
+                    .background(model.isOn ? Theme.sound : Color.white.opacity(0.1), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help(model.isOn ? "Turn off and leave the Mac’s sound untouched" : "Turn on")
+            .accessibilityLabel(model.isOn ? "Turn off" : "Turn on")
+
+            Menu {
+                Button { model.choose(nil) } label: { Label("All apps", systemImage: "speaker.wave.2.fill") }
+                let playing = model.apps.filter(\.isPlaying), quiet = model.apps.filter { !$0.isPlaying }
+                if !playing.isEmpty { Section("Playing now") { ForEach(playing) { appButton($0) } } }
+                if !quiet.isEmpty { Section("Open") { ForEach(quiet) { appButton($0) } } }
+            } label: { Text(model.sourceTitle) }
+            .fixedSize()
+            .help("Which app to listen to and equalise")
+
+            Text(statusLine).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.inkSecond).lineLimit(1)
+            Spacer(minLength: 8)
+
+            if model.view == .bars {
+                Picker("Detail", selection: $model.perOctave) {
+                    Text("10 bars").tag(1); Text("31 bars").tag(3); Text("62 bars").tag(6); Text("124 bars").tag(12)
+                }.fixedSize().labelsHidden().help("How finely the spectrum is divided")
+            }
+            Menu {
+                Picker("Fall", selection: $model.fall) { ForEach(FallSpeed.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.inline)
+                Toggle("Show Original", isOn: $model.showOriginal)
+            } label: { Image(systemName: "slider.horizontal.3") }
+            .fixedSize().menuIndicator(.hidden)
+            .help("How fast the bars fall, and whether to show the original sound")
+            .accessibilityLabel("Display options")
+            Picker("View", selection: $model.view) {
+                ForEach(SpectrumView.allCases, id: \.self) { Text($0.title).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().fixedSize()
+        }
+        .padding(.leading, 74)                    // clear of the window's own buttons
+        .frame(height: 30)
+    }
+
+    private func appButton(_ app: AudioApp) -> some View {
+        Button { model.choose(app) } label: {
+            if let icon = app.icon { Label { Text(app.name) } icon: { Image(nsImage: Self.small(icon)) } } else { Text(app.name) }
+        }
+    }
+
+    private static func small(_ icon: NSImage) -> NSImage {
+        let i = icon.copy() as! NSImage
+        i.size = NSSize(width: 16, height: 16)
+        return i
+    }
+
+    private var statusLine: String {
+        switch model.status {
+        case .off: return "Off"
+        case .starting: return "Connecting…"
+        case .waitingForApp: return "Waiting"
+        case .failed: return "Not connected"
+        case .listening, .running:
+            let rate = (model.sampleRate / 1000).formatted(.number.precision(.fractionLength(0...1)))
+            return "\(model.deviceName)  ·  \(rate) kHz  ·  \(Int((model.delay * 1000).rounded())) ms delay"
+        }
+    }
+
+    // MARK: Equaliser
+
+    private var equaliserBar: some View {
+        HStack(spacing: 12) {
+            Toggle("Equaliser", isOn: Binding(get: { !model.bypass }, set: { model.bypass = !$0 }))
+                .toggleStyle(.switch).controlSize(.small).tint(Theme.setting)
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
+                .help("Compare with the original sound (⌘B)")
+
+            Menu {
+                Section("Presets") { ForEach(Preset.builtIn) { presetButton($0) } }
+                if !model.userPresets.isEmpty {
+                    Section("Yours") { ForEach(model.userPresets) { presetButton($0) } }
+                    Menu("Delete") { ForEach(model.userPresets) { p in Button(p.name) { model.deletePreset(p) } } }
+                }
+                Divider()
+                Button("Save As Preset…") { newName = ""; naming = true }
+            } label: { Text(model.currentPreset?.name ?? "Custom") }
+            .fixedSize().help("Presets")
+
+            Button("Flat") { model.flatten() }.disabled(model.isFlat && model.level == 0).help("Return every slider to 0 (⌘0)")
+            Spacer(minLength: 8)
+
+            if model.limiting {
+                Label("Limiting peaks", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.warning)
+                    .help("The sound is louder than full scale, so peaks are being held back. Lower Level, or turn on Auto Level.")
+            }
+            Toggle(model.autoLevel && model.headroom >= 0.05 && !model.bypass ? "Auto Level \(signedDB(-model.headroom))" : "Auto Level", isOn: $model.autoLevel)
+                .toggleStyle(.checkbox).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.inkSecond)
+                .help("Turns the sound down by as much as the sliders boost it, so that nothing distorts")
+            Picker("Sliders", selection: Binding(get: { model.layout }, set: { model.setLayout($0) })) {
+                ForEach(BandLayout.allCases, id: \.self) { Text($0.title).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().fixedSize()
+        }
+        .frame(height: 26)
+    }
+
+    private func presetButton(_ p: Preset) -> some View {
+        Button { model.apply(p) } label: {
+            if model.currentPreset == p { Label(p.name, systemImage: "checkmark") } else { Text(p.name) }
+        }
+    }
+}

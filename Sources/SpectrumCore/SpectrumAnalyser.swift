@@ -1,0 +1,165 @@
+import Accelerate
+import CAudioEngine
+import Foundation
+
+/// Measures how much sound there is at each frequency, from the engine's recent history.
+///
+/// One FFT size cannot serve the whole range: long ones separate bass notes but smear drums, short
+/// ones do the opposite. Three run side by side and each takes the range it is best at, blending
+/// over half an octave. Levels are in dBFS: a full-scale sine wave reads 0.
+public final class SpectrumAnalyser {
+    /// A set of frequency ranges to measure.
+    public struct Bands: Sendable {
+        public let low: [Double], centre: [Double], high: [Double]
+        public var count: Int { centre.count }
+
+        /// Side-by-side bands, a whole number to the octave, lined up with the ISO centres.
+        public static func perOctave(_ n: Int) -> Bands {
+            // 1 kHz is always a centre for 1 and 3 to the octave; finer sets divide those bands up.
+            let step = 1 / Double(n)
+            let divide = max(1, n / 3)
+            let first = n == 1 ? -5.5 : -17.5 / 3
+            let count = n == 1 ? 10 : 31 * divide
+            let edges = (0...count).map { 1000 * pow(2, first + Double($0) * step) }
+            return Bands(low: Array(edges.dropLast()),
+                         centre: (0..<count).map { sqrt(edges[$0] * edges[$0 + 1]) },
+                         high: Array(edges.dropFirst()))
+        }
+
+        /// Closely spaced, overlapping bands, for a smooth line.
+        public static func curve(points: Int, width: Double = 1.0 / 12) -> Bands {
+            let c = FrequencyAxis.points(points)
+            let half = pow(2, width / 2)
+            return Bands(low: c.map { $0 / half }, centre: c, high: c.map { $0 * half })
+        }
+    }
+
+    private final class Stage {
+        let size: Int
+        let setup: vDSP_DFT_Setup
+        var window: [Float]
+        let scale: Float
+        var re: [Float], im: [Float], outRe: [Float], outIm: [Float]
+        /// Running total of power, so that any band is one subtraction. Double, to keep the quiet end exact.
+        var cumulative: [Double]
+
+        init(size: Int) {
+            self.size = size
+            setup = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(size), .FORWARD)!
+            window = [Float](repeating: 0, count: size)
+            vDSP_hann_window(&window, vDSP_Length(size), Int32(vDSP_HANN_DENORM))
+            var sum: Float = 0
+            vDSP_svesq(window, 1, &sum, vDSP_Length(size))
+            // Left and right go through one complex transform as real and imaginary parts:
+            // |Z[k]|^2 + |Z[-k]|^2 = 2(|L|^2 + |R|^2). Averaged, and scaled so a sine of amplitude 1 totals 1.
+            scale = 4 / (Float(size) * sum) / 4
+            re = window; im = window; outRe = window; outIm = window
+            cumulative = [Double](repeating: 0, count: size / 2 + 1)
+        }
+        deinit { vDSP_DFT_DestroySetup(setup) }
+
+        func run(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>) {
+            let n = vDSP_Length(size)
+            vDSP_vmul(left, 1, window, 1, &re, 1, n)
+            vDSP_vmul(right, 1, window, 1, &im, 1, n)
+            vDSP_DFT_Execute(setup, re, im, &outRe, &outIm)
+            var total = 0.0
+            cumulative[0] = 0
+            for k in 0..<(size / 2) {
+                let m = k == 0 ? 0 : size - k
+                let p = outRe[k] * outRe[k] + outIm[k] * outIm[k] + outRe[m] * outRe[m] + outIm[m] * outIm[m]
+                total += Double(p * scale)
+                cumulative[k + 1] = total
+            }
+        }
+
+        /// Power between two frequencies. Bin k covers k-0.5 to k+0.5.
+        func power(_ low: Double, _ high: Double, _ rate: Double) -> Double {
+            max(0, at(high * Double(size) / rate + 0.5) - at(low * Double(size) / rate + 0.5))
+        }
+        private func at(_ x: Double) -> Double {
+            let p = min(max(x, 0), Double(size / 2) - 0.001)
+            let i = Int(p)
+            return cumulative[i] + (cumulative[i + 1] - cumulative[i]) * (p - Double(i))
+        }
+    }
+
+    public static let floorDB: Float = -120
+    private var stages: [Stage] = []
+    private var rate = 0.0
+    private var left: [Float] = [], right: [Float] = []
+    // Where one FFT hands over to the next.
+    private let handover = [250.0, 2000.0]
+
+    public init() {}
+
+    /// Takes a fresh look at the newest sound. Call once per picture, then measure any bands.
+    public func capture(_ engine: OpaquePointer, _ which: eq_history) {
+        let r = eq_sample_rate(engine)
+        if r != rate {
+            rate = r
+            // The same length of time at every sample rate: 341, 85 and 43 ms at 48 kHz.
+            let up = r > 150_000 ? 4 : r > 70_000 ? 2 : 1
+            stages = [16384, 4096, 2048].map { Stage(size: $0 * up) }
+            left = [Float](repeating: 0, count: stages[0].size)
+            right = left
+        }
+        let n = left.count
+        eq_read_history(engine, which, &left, &right, Int32(n))
+        left.withUnsafeBufferPointer { l in
+            right.withUnsafeBufferPointer { r in
+                for s in stages { s.run(l.baseAddress! + (n - s.size), r.baseAddress! + (n - s.size)) }
+            }
+        }
+    }
+
+    /// Levels in dBFS for the sound last captured.
+    public func measure(_ bands: Bands, into out: inout [Float]) {
+        if out.count != bands.count { out = [Float](repeating: Self.floorDB, count: bands.count) }
+        guard !stages.isEmpty else { return }
+        for i in 0..<bands.count {
+            let lo = bands.low[i], hi = min(bands.high[i], rate / 2), c = bands.centre[i]
+            guard lo < rate / 2 else { out[i] = Self.floorDB; continue }
+            var p = 0.0
+            for s in stages.indices {
+                let w = weight(s, c)
+                if w > 0 { p += w * stages[s].power(lo, hi, rate) }
+            }
+            out[i] = max(Self.floorDB, Float(10 * log10(p + 1e-13)))
+        }
+    }
+
+    private func weight(_ stage: Int, _ f: Double) -> Double {
+        func after(_ h: Double) -> Double { min(max(log2(f / h) * 2 + 0.5, 0), 1) }
+        let up = stage == 0 ? 1 : after(handover[stage - 1])
+        let down = stage == 2 ? 0 : after(handover[stage])
+        return up * (1 - down)
+    }
+}
+
+/// How a meter moves: up at once, down at a steady rate, with a marker left at the recent peak.
+public struct Ballistics {
+    public var fall: Float            // dB per second
+    public var hold: Double = 0.9     // seconds
+    public private(set) var level: [Float] = []
+    public private(set) var peak: [Float] = []
+    private var age: [Double] = []
+
+    public init(fall: Float) { self.fall = fall }
+
+    public mutating func update(_ new: [Float], dt: Double) {
+        if level.count != new.count {
+            level = new; peak = new; age = [Double](repeating: 0, count: new.count)
+            return
+        }
+        // Rises are smoothed over about 12 ms, enough to stop flicker without lagging the beat.
+        let rise = Float(1 - exp(-dt / 0.012)), drop = fall * Float(dt)
+        for i in new.indices {
+            level[i] = new[i] > level[i] ? level[i] + (new[i] - level[i]) * rise : max(new[i], level[i] - drop)
+            if level[i] >= peak[i] { peak[i] = level[i]; age[i] = 0 } else {
+                age[i] += dt
+                if age[i] > hold { peak[i] = max(level[i], peak[i] - 22 * Float(dt)) }
+            }
+        }
+    }
+}
