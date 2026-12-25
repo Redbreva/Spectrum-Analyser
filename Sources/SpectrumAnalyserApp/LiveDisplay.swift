@@ -17,9 +17,13 @@ final class LiveDisplay {
     /// The level that gets the top bar colour: about that of the loudest bar lately. One bar holds
     /// only its own slice of the sound, far below the level meters, and the finer the bars the smaller
     /// the slice, so a fixed scale would leave the top colours unused.
-    private(set) var colourTop: Float = -20
-    private var colourTopAge = 0.0
-    static let quietestColourTop: Float = -50            // so that faint sound stays a quiet colour
+    var colourTop: Float { loudestOutput.level }
+    private var loudestOutput = LoudestLately(quietest: -50)      // so that faint sound stays a quiet colour
+
+    /// The level at the top of the picture in full screen, where there is no scale to keep to: a little
+    /// above the loudest thing shown lately, so that the picture fills the screen.
+    var fullScreenTop: Float { min(Self.topDB, loudestShown.level + (loudestShown.level - Self.bottomDB) * 0.09) }
+    private var loudestShown = LoudestLately(quietest: -40)       // so that faint sound stays low
 
     /// New waterfall rows since the last frame, 0...255 per column.
     private(set) var newRows: [[UInt8]] = []
@@ -58,7 +62,7 @@ final class LiveDisplay {
         if live { analyser.capture(engine, EQ_HISTORY_OUTPUT) }
         measure(bands, live)
         output.update(values, dt: dt)
-        if model.view == .bars { followLoudest(dt) }
+        loudestOutput.follow(output.level, dt)
 
         newRows.removeAll(keepingCapacity: true)
         rowClock = min(rowClock + dt * Self.waterfallRowsPerSecond, 8)
@@ -73,7 +77,8 @@ final class LiveDisplay {
             if live { analyser.capture(engine, EQ_HISTORY_INPUT) }
             measure(bands, live)
             original.update(values, dt: dt)
-        }
+            loudestShown.follow(output.level + original.level, dt)
+        } else { loudestShown.follow(output.level, dt) }
 
         // Peak level of everything played since the last frame, so no peak is ever missed.
         let frames = eq_frames(engine)
@@ -89,19 +94,6 @@ final class LiveDisplay {
             peaks = [now, meters.level[1]]                 // no new sound yet this frame: hold still
         }
         meters.update(peaks, dt: dt)
-    }
-
-    /// Rises within a beat or so, holds, then drifts down slowly enough not to be noticed.
-    private func followLoudest(_ dt: Double) {
-        let loudest = max(Self.quietestColourTop, output.level.max() ?? Self.quietestColourTop)
-        if loudest > colourTop {
-            colourTop += (loudest - colourTop) * Float(1 - exp(-dt / 0.12))
-            colourTopAge = 0
-        } else {
-            colourTopAge += dt
-            if loudest > colourTop - 3 { colourTopAge = 0 }
-            if colourTopAge > 3 { colourTop = max(loudest, colourTop - 1.5 * Float(dt)) }
-        }
     }
 
     private func measure(_ b: SpectrumAnalyser.Bands, _ live: Bool) {
@@ -120,6 +112,28 @@ final class LiveDisplay {
 
 /// Where things go, shared by the spectrum and the equaliser so that every slider sits directly
 /// under the part of the spectrum it controls.
+/// The level of the loudest part of the picture lately. Rises within a beat or so, holds, then drifts
+/// down slowly enough not to be noticed.
+struct LoudestLately {
+    let quietest: Float
+    private(set) var level: Float = -20
+    private var age = 0.0
+
+    init(quietest: Float) { self.quietest = quietest }
+
+    mutating func follow(_ levels: [Float], _ dt: Double) {
+        let loudest = max(quietest, levels.max() ?? quietest)
+        if loudest > level {
+            level += (loudest - level) * Float(1 - exp(-dt / 0.12))
+            age = 0
+        } else {
+            age += dt
+            if loudest > level - 3 { age = 0 }
+            if age > 3 { level = max(loudest, level - 1.5 * Float(dt)) }
+        }
+    }
+}
+
 enum Metrics {
     static let left: CGFloat = 52, right: CGFloat = 92, top: CGFloat = 14, bottom: CGFloat = 24
     static let meterWidth: CGFloat = 14, meterGap: CGFloat = 5
@@ -127,6 +141,8 @@ enum Metrics {
     static func plot(_ size: CGSize) -> CGRect {
         CGRect(x: left, y: top, width: max(10, size.width - left - right), height: max(10, size.height - top - bottom))
     }
+    /// Full screen has no scales or meters, so the picture runs to every edge.
+    static func plot(_ size: CGSize, bare: Bool) -> CGRect { bare ? CGRect(origin: .zero, size: size) : plot(size) }
     static func meter(_ side: Int, _ size: CGSize) -> CGRect {
         let p = plot(size)
         let x = size.width - right / 2 - meterWidth - meterGap / 2 + CGFloat(side) * (meterWidth + meterGap)

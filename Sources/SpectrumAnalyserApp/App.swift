@@ -47,6 +47,8 @@ struct SpectrumAnalyserApp: App {
                     Divider()
                     Menu("Bar Colours") { BarColoursPicker(model: model) }
                     Divider()
+                    Button(model.fullScreen.isOn ? "Leave Full Screen Spectrum" : "Full Screen Spectrum") { model.fullScreen.toggle() }
+                        .keyboardShortcut("f", modifiers: [.command, .shift])
                 }
                 CommandMenu("Equaliser") {
                     Button(model.isOn ? "Turn Off" : "Turn On") { model.isOn.toggle() }.keyboardShortcut("p", modifiers: [.command, .shift])

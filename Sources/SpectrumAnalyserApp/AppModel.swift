@@ -106,6 +106,7 @@ final class AppModel {
     var showOriginal = true { didSet { save() } }
     var barColours = BarColours.blue { didSet { save() } }
 
+    @ObservationIgnored let fullScreen = FullScreenSpectrum()
     @ObservationIgnored let engine: OpaquePointer
     @ObservationIgnored let options: LaunchOptions
     @ObservationIgnored private let control = DispatchQueue(label: "uk.co.redbreva.spectrum-analyser.control")
@@ -141,6 +142,7 @@ final class AppModel {
         }
         options.adjust(self)
         applyEqualiser()
+        fullScreen.isPlaying = { [weak self] in self.map { $0.isOn && $0.sourceIsPlaying } ?? false }
     }
 
     // MARK: Connecting
@@ -190,6 +192,10 @@ final class AppModel {
     func useSource(id: String) { sourceID = id; sourceName = id }
 
     var sourceTitle: String { sourceID == nil ? "All apps" : (sourceName ?? sourceID!) }
+
+    private var sourceIsPlaying: Bool {
+        sourceID == nil ? apps.contains { $0.isPlaying } : apps.contains { $0.id == sourceID && $0.isPlaying }
+    }
 
     private var target: TapSession.Target? {
         guard let id = sourceID else { return .everything }
@@ -311,8 +317,7 @@ final class AppModel {
 
         guard status == .listening || status == .running else { return }
         if status == .listening {
-            let playing = sourceID == nil ? apps.contains { $0.isPlaying } : apps.contains { $0.id == sourceID && $0.isPlaying }
-            let missing = playing && Date().timeIntervalSince(listeningSince) > 4
+            let missing = sourceIsPlaying && Date().timeIntervalSince(listeningSince) > 4
             if missing != needsPermission { needsPermission = missing }
         }
         // The device changed its sample rate, or stopped calling us.

@@ -17,6 +17,8 @@ enum Snapshot {
             ("waterfall", .waterfall, .ten, "Bass Boost", 3, CGSize(width: 1240, height: 780)),
             ("smallest", .bars, .thirtyOne, "Rock", 12, CGSize(width: 900, height: 600)),
             ("flat", .bars, .ten, "Flat", 6, CGSize(width: 1240, height: 780)),
+            ("fullscreen", .bars, .ten, "Loudness", 12, CGSize(width: 1470, height: 920)),
+            ("fullscreen-bar", .bars, .ten, "Loudness", 12, CGSize(width: 1470, height: 920)),
         ]
         for (name, view, layout, preset, detail, size) in shots {
             let model = AppModel(options: options)
@@ -25,6 +27,8 @@ enum Snapshot {
             model.view = view
             model.perOctave = detail
             if name == "smallest" { model.barColours = .traffic }
+            let isFull = name.hasPrefix("fullscreen")
+            if isFull { model.barColours = .traffic; model.fullScreen.pretend(controls: name.hasSuffix("bar")) }
             model.pretendToRun()
             guard let renderer = SpectrumRenderer(model: model) else { return false }
 
@@ -43,7 +47,7 @@ enum Snapshot {
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             let height = size.height - 8 - 14 - 30 - 26 - 30 - Snapshot.equaliserHeight(size)
-            let picture = renderer.image(size: CGSize(width: size.width - 28, height: height), scale: 2)
+            let picture = renderer.image(size: isFull ? size : CGSize(width: size.width - 28, height: height), scale: 2)
             let host = NSHostingView(rootView: ContentView(model: model, renderer: renderer, still: picture))
             host.sizingOptions = []
             window.contentView = host

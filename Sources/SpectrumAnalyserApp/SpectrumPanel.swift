@@ -9,15 +9,16 @@ struct SpectrumPanel: View {
     @State private var pointer: CGPoint?
 
     var body: some View {
+        let full = model.fullScreen, corner: CGFloat = full.isOn ? 0 : 10
         GeometryReader { g in
-            let plot = Metrics.plot(g.size)
+            let plot = Metrics.plot(g.size, bare: full.isOn)
             ZStack(alignment: .topLeading) {
-                if model.view != .waterfall { Canvas { c, _ in grid(&c, plot) } }
+                if model.view != .waterfall && !full.isOn { Canvas { c, _ in grid(&c, plot) } }
                 if let still { Image(decorative: still, scale: 2).resizable() }
                 else if let renderer { SpectrumMetalView(renderer: renderer) }
                 else { Text("This Mac’s graphics could not be started.").foregroundStyle(Theme.ink).position(x: plot.midX, y: plot.midY) }
-                Canvas { c, size in scales(&c, plot, size) }.allowsHitTesting(false)
-                if model.view != .waterfall { legend.padding(.top, Metrics.top + 8).frame(width: plot.maxX - 10, alignment: .trailing) }
+                if !full.isOn { Canvas { c, size in scales(&c, plot, size) }.allowsHitTesting(false) }
+                if model.view != .waterfall && !full.isOn { legend.padding(.top, Metrics.top + 8).frame(width: plot.maxX - 10, alignment: .trailing) }
                 message.frame(width: plot.width, height: plot.height).offset(x: plot.minX, y: plot.minY)
                 Color.clear.contentShape(Rectangle())
                     .frame(width: plot.width, height: plot.height)
@@ -26,12 +27,12 @@ struct SpectrumPanel: View {
                     }
                     .offset(x: plot.minX, y: plot.minY)
                     .allowsHitTesting(!showsButton)
-                if let p = pointer { readout(p, plot) }
+                if let p = pointer, !full.isOn { readout(p, plot) }
             }
             .coordinateSpace(name: "spectrum")
         }
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.edge))
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: corner))
+        .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(full.isOn ? .clear : Theme.edge))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Spectrum")
     }

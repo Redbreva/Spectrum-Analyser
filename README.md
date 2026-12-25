@@ -25,6 +25,7 @@ Needs macOS 14.4 or later. There is no virtual sound card or driver to install, 
 | Return them all to 0 | **Flat**, or ⌘0 |
 | Compare with the original | The **Equaliser** switch, or ⌘B |
 | Change the view | ⌘1 Bars, ⌘2 Curve, ⌘3 Waterfall |
+| Fill the screen with just the spectrum | The arrows button at the right of the top bar, or ⇧⌘F; the same again, or Esc, to go back |
 | Read a frequency, note and level | Point at the spectrum |
 | Leave the Mac's sound alone | The power button, or ⇧⌘P |
 
@@ -34,6 +35,8 @@ The coloured **bars** are the sound you hear, the **grey** line is the sound as 
 - **Bar colours**: eight schemes, from the button showing the current colours or View › Bar Colours.
   Most colour by loudness: the top colour goes to the loudest bars in the music at the time, and on the
   level meters it means close to full scale. Rainbow colours the bars by pitch.
+- **Full screen spectrum** shows the bars, curve or waterfall and nothing else, right to the edges.
+  Bars and curve are stretched so that the loudest come close to the top. The equaliser carries on working. Move the mouse to bring back the top bar; it hides again after a few seconds. The display stays awake while music is playing.
 - **Auto Level** listens to the result and turns it down only if your settings would push it over full
   scale, and only as far as needed. Boost a band the music hardly uses and nothing else gets quieter.
   It shows how much it is taking off, and eases back slowly when it is no longer needed. With it off, a
@@ -46,6 +49,8 @@ The coloured **bars** are the sound you hear, the **grey** line is the sound as 
 - Closing the window quits the app and puts the original sound back. Minimise it to keep equalising.
 
 ![The eight colour schemes](docs/colours.png)
+
+![The spectrum full screen](docs/fullscreen.png)
 
 ![Curve view with 31 bands](docs/curve.png)
 

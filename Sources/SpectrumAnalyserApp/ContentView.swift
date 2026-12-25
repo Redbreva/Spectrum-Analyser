@@ -21,15 +21,28 @@ struct ContentView: View {
     @State private var newName = ""
 
     var body: some View {
+        let full = model.fullScreen
         VStack(spacing: 10) {
-            soundBar
+            if !full.isOn { soundBar }
             SpectrumPanel(model: model, renderer: renderer, still: still)
-            equaliserBar
-            EqualiserPanel(model: model).frame(minHeight: 190, idealHeight: 230, maxHeight: 280)
+            if !full.isOn {
+                equaliserBar
+                EqualiserPanel(model: model).frame(minHeight: 190, idealHeight: 230, maxHeight: 280)
+            }
         }
-        .padding(EdgeInsets(top: 8, leading: 14, bottom: 14, trailing: 14))
+        .padding(full.isOn ? EdgeInsets() : EdgeInsets(top: 8, leading: 14, bottom: 14, trailing: 14))
         .frame(minWidth: 900, minHeight: 600)
+        .overlay(alignment: .top) {
+            if full.isOn && full.showsControls {
+                soundBar.padding(.horizontal, 14).frame(height: FullScreenSpectrum.barHeight)
+                    .background(Theme.window)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Theme.edge).frame(height: 1) }
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: full.showsControls)
         .background(Theme.window)
+        .background(WindowFinder { full.attach($0) })
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
         .tint(Theme.sound)
@@ -94,6 +107,11 @@ struct ContentView: View {
             Picker("View", selection: $model.view) {
                 ForEach(SpectrumView.allCases, id: \.self) { Text($0.title).tag($0) }
             }.pickerStyle(.segmented).labelsHidden().fixedSize()
+            Button { model.fullScreen.toggle() } label: {
+                Image(systemName: model.fullScreen.isOn ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+            }
+            .help(model.fullScreen.isOn ? "Back to the whole window (Esc)" : "Fill the screen with just the spectrum (⇧⌘F)")
+            .accessibilityLabel(model.fullScreen.isOn ? "Leave full screen spectrum" : "Full screen spectrum")
         }
         .padding(.leading, 74)                    // clear of the window's own buttons
         .frame(height: 30)

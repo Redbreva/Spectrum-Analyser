@@ -156,8 +156,9 @@ final class SpectrumRenderer {
 
     private func build(_ size: CGSize) -> Int {
         vertices.removeAll(keepingCapacity: true)
-        let p = Metrics.plot(size)
-        let span = CGFloat(LiveDisplay.topDB - LiveDisplay.bottomDB)
+        let bare = model.fullScreen.isOn
+        let p = Metrics.plot(size, bare: bare)
+        let span = CGFloat((bare ? live.fullScreenTop : LiveDisplay.topDB) - LiveDisplay.bottomDB)
         func y(_ db: Float) -> CGFloat { p.maxY - p.height * min(max(CGFloat(db - LiveDisplay.bottomDB) / span, 0), 1) }
 
         let blue = SIMD4<Float>(0.40, 0.655, 0.937, 1), pale = SIMD4<Float>(0.80, 0.89, 1.0, 1)
@@ -167,7 +168,7 @@ final class SpectrumRenderer {
         func fraction(_ db: Float) -> Float { Float(p.maxY - y(db)) / Float(p.height) }
 
         // The level meters share the spectrum's scale.
-        for side in 0..<2 where live.meters.level.count == 2 {
+        for side in 0..<2 where live.meters.level.count == 2 && !bare {
             let m = Metrics.meter(side, size)
             quad(m.minX, m.minY, m.maxX, m.maxY, track)
             quad(m.minX, y(live.meters.level[side]), m.maxX, m.maxY, blue, kind: 1, base: m.maxY, full: m.height)
