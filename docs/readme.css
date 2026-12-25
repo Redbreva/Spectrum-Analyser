@@ -1,0 +1,18 @@
+/* The look of the PDF made by make_readme_pdf.sh. */
+@page { size: A4; margin: 17mm 18mm 18mm; }
+body { font: 10.5pt/1.5 -apple-system, "Helvetica Neue", sans-serif; color: #1d1f24; margin: 0; }
+h1 { font-size: 25pt; line-height: 1.15; margin: 0 0 8pt; }
+h2 { font-size: 15pt; margin: 20pt 0 6pt; padding-bottom: 3pt; border-bottom: 1px solid #d5d8de; break-after: avoid; }
+p, ul, ol, table { margin: 0 0 8pt; }
+li { margin-bottom: 4pt; break-inside: avoid; }
+p, li { orphans: 3; widows: 3; }
+figure { margin: 10pt 0 12pt; break-inside: avoid; text-align: center; }
+img { width: 87%; border-radius: 5pt; }
+figcaption, p > em:only-child { font-size: 9pt; color: #5b606b; font-style: normal; }
+table { border-collapse: collapse; width: 100%; }
+tr { break-inside: avoid; }
+th, td { text-align: left; vertical-align: top; padding: 4pt 8pt; border-bottom: 1px solid #e0e3e8; }
+th { background: #eef2f7; }
+code { font: 9pt ui-monospace, Menlo, monospace; background: #f1f3f6; padding: 0.5pt 3pt; border-radius: 2.5pt; }
+pre { background: #f1f3f6; padding: 8pt 10pt; border-radius: 5pt; break-inside: avoid; white-space: pre-wrap; }
+pre code { background: none; padding: 0; }

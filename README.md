@@ -7,7 +7,16 @@ all of them at once), shows it as it happens, and lets you reshape it before it 
 
 *The pictures here use music made up by the app itself.*
 
-Needs macOS 14.4 or later. There is no virtual sound card or driver to install, and no third-party code.
+Needs a Mac with Apple silicon and macOS 14.4 or later. There is no virtual sound card or driver to
+install, and no third-party code.
+
+## Installing
+
+1. Open the downloaded `.dmg` and drag **Spectrum Analyser** onto Applications (or unpack the `.zip` and
+   move the app there yourself).
+2. Open it. The app is not notarised by Apple, so the first time macOS will refuse. Go to System Settings ›
+   Privacy & Security, scroll down and choose **Open Anyway**. On macOS 14 you can instead right-click the
+   app and choose **Open**.
 
 ## Using it
 
@@ -30,13 +39,19 @@ Needs macOS 14.4 or later. There is no virtual sound card or driver to install, 
 | Leave the Mac's sound alone | The power button, or ⇧⌘P |
 
 The coloured **bars** are the sound you hear, the **grey** line is the sound as it arrived, and the
-**amber** sliders are your settings. The amber line is the equaliser's true combined response: what it actually does to the sound.
+**amber** sliders are your settings. The amber line is the equaliser's true combined response: what it
+actually does to the sound.
 
 - **Bar colours**: eight schemes, from the button showing the current colours or View › Bar Colours.
   Most colour by loudness: the top colour goes to the loudest bars in the music at the time, and on the
   level meters it means close to full scale. Rainbow colours the bars by pitch.
+- **Peak hold**: the short lines left above the bars and meters at recent peaks, and the faint line above the
+  curve when the original is not showing. Turn them off with **Show Peak Hold**, under the sliders button in
+  the top bar. Full screen never shows them.
 - **Full screen spectrum** shows the bars, curve or waterfall and nothing else, right to the edges.
-  Bars and curve are stretched so that the loudest come close to the top. The equaliser carries on working. Move the mouse to bring back the top bar; it hides again after a few seconds. The display stays awake while music is playing.
+  Bars and curve are stretched so that the loudest come close to the top. The equaliser carries on working.
+  Move the mouse to bring back the top bar; it hides again after a few seconds. The display stays awake
+  while music is playing.
 - **Auto Level** listens to the result and turns it down only if your settings would push it over full
   scale, and only as far as needed. Boost a band the music hardly uses and nothing else gets quieter.
   It shows how much it is taking off, and eases back slowly when it is no longer needed. With it off, a
@@ -69,8 +84,10 @@ The coloured **bars** are the sound you hear, the **grey** line is the sound as 
 ## Building
 
 ```
-./bundle_app.sh     # builds the app
-./run_tests.sh      # runs the tests
+./bundle_app.sh         # builds the app
+./run_tests.sh          # runs the tests
+./make_readme_pdf.sh    # makes this page into a PDF (needs pandoc and Google Chrome)
+./package_release.sh    # makes the release .dmg and .zip (app and PDF)
 ```
 
 Everything is built in `~/Developer/Builds/Spectrum-Analyser`, never in this folder.
