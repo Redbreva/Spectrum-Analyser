@@ -30,6 +30,7 @@ struct SavedSettings: Codable {
     var perOctave = 3
     var fall = FallSpeed.medium
     var showOriginal = true
+    var showPeaks = true
     var barColours = BarColours.blue
     var presets: [Preset] = []
 }
@@ -45,7 +46,7 @@ extension SavedSettings {
         }
         read(.isOn, &isOn); read(.layout, &layout); read(.gains, &gains); read(.level, &level)
         read(.autoLevel, &autoLevel); read(.bypass, &bypass); read(.view, &view); read(.perOctave, &perOctave)
-        read(.fall, &fall); read(.showOriginal, &showOriginal); read(.barColours, &barColours)
+        read(.fall, &fall); read(.showOriginal, &showOriginal); read(.showPeaks, &showPeaks); read(.barColours, &barColours)
         read(.presets, &presets)
         sourceID = try? c.decodeIfPresent(String.self, forKey: .sourceID)
         sourceName = try? c.decodeIfPresent(String.self, forKey: .sourceName)
@@ -104,6 +105,8 @@ final class AppModel {
     var perOctave = 3 { didSet { save() } }
     var fall = FallSpeed.medium { didSet { save() } }
     var showOriginal = true { didSet { save() } }
+    /// The lines left at recent peaks. Full screen never shows them.
+    var showPeaks = true { didSet { save() } }
     var barColours = BarColours.blue { didSet { save() } }
 
     @ObservationIgnored let fullScreen = FullScreenSpectrum()
@@ -137,7 +140,7 @@ final class AppModel {
            let s = try? JSONDecoder().decode(SavedSettings.self, from: data) {
             isOn = s.isOn; sourceID = s.sourceID; sourceName = s.sourceName
             layout = s.layout; gains = s.gains; level = s.level; autoLevel = s.autoLevel; bypass = s.bypass
-            view = s.view; perOctave = s.perOctave; fall = s.fall; showOriginal = s.showOriginal; barColours = s.barColours
+            view = s.view; perOctave = s.perOctave; fall = s.fall; showOriginal = s.showOriginal; showPeaks = s.showPeaks; barColours = s.barColours
             userPresets = s.presets
         }
         options.adjust(self)
@@ -419,7 +422,7 @@ final class AppModel {
         guard options.usesSavedSettings else { return }
         let s = SavedSettings(isOn: isOn, sourceID: sourceID, sourceName: sourceName, layout: layout, gains: gains,
                               level: level, autoLevel: autoLevel, bypass: bypass, view: view, perOctave: perOctave,
-                              fall: fall, showOriginal: showOriginal, barColours: barColours, presets: userPresets)
+                              fall: fall, showOriginal: showOriginal, showPeaks: showPeaks, barColours: barColours, presets: userPresets)
         if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: Self.settingsKey) }
     }
 }

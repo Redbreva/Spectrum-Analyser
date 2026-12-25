@@ -158,6 +158,7 @@ final class SpectrumRenderer {
         vertices.removeAll(keepingCapacity: true)
         let bare = model.fullScreen.isOn
         let p = Metrics.plot(size, bare: bare)
+        let peaks = model.showPeaks && !bare
         let span = CGFloat((bare ? live.fullScreenTop : LiveDisplay.topDB) - LiveDisplay.bottomDB)
         func y(_ db: Float) -> CGFloat { p.maxY - p.height * min(max(CGFloat(db - LiveDisplay.bottomDB) / span, 0), 1) }
 
@@ -173,7 +174,7 @@ final class SpectrumRenderer {
             quad(m.minX, m.minY, m.maxX, m.maxY, track)
             quad(m.minX, y(live.meters.level[side]), m.maxX, m.maxY, blue, kind: 1, base: m.maxY, full: m.height)
             let top = live.meters.peak[side]
-            if top > LiveDisplay.bottomDB { quad(m.minX, y(top) - 1, m.maxX, y(top) + 1, colours.peak(at: fraction(top))) }
+            if peaks, top > LiveDisplay.bottomDB { quad(m.minX, y(top) - 1, m.maxX, y(top) + 1, colours.peak(at: fraction(top))) }
         }
 
         let waterfallStart = vertices.count
@@ -200,7 +201,7 @@ final class SpectrumRenderer {
                 quad(x0 + gap, y(live.output.level[i]), x1 - gap, p.maxY, colours.isByPitch ? colours.colour(at: pitch) : blue,
                      kind: colours.isByPitch ? 3 : 1, base: p.maxY, full: p.height * reach)
                 let top = live.output.peak[i]
-                if top > LiveDisplay.bottomDB { quad(x0 + gap, y(top) - 1, x1 - gap, y(top) + 1, colours.peak(at: colours.isByPitch ? pitch : min(1, fraction(top) / Float(reach)))) }
+                if peaks, top > LiveDisplay.bottomDB { quad(x0 + gap, y(top) - 1, x1 - gap, y(top) + 1, colours.peak(at: colours.isByPitch ? pitch : min(1, fraction(top) / Float(reach)))) }
                 if !original.isEmpty { steps += [CGPoint(x: x0, y: y(original[i])), CGPoint(x: x1, y: y(original[i]))] }
             }
             // The original as a stepped outline.
@@ -226,7 +227,7 @@ final class SpectrumRenderer {
             }
             // One faint line at a time: the original if it is showing, otherwise the recent peaks.
             if !original.isEmpty { line(path(original), width: 1.5, neutral) }
-            else { line(path(live.output.peak), width: 1, pale * [1, 1, 1, 0.45]) }
+            else if peaks { line(path(live.output.peak), width: 1, pale * [1, 1, 1, 0.45]) }
             line(out, width: 2, blue)
         }
         return waterfallStart

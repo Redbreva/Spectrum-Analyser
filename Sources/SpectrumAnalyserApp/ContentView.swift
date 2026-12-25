@@ -100,9 +100,10 @@ struct ContentView: View {
             Menu {
                 Picker("Fall", selection: $model.fall) { ForEach(FallSpeed.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.inline)
                 Toggle("Show Original", isOn: $model.showOriginal)
+                Toggle("Show Peak Hold", isOn: $model.showPeaks).disabled(model.fullScreen.isOn)
             } label: { Image(systemName: "slider.horizontal.3") }
             .fixedSize().menuIndicator(.hidden)
-            .help("How fast the bars fall, and whether to show the original sound")
+            .help("How fast the bars fall, and whether to show the original sound and peak hold lines")
             .accessibilityLabel("Display options")
             Picker("View", selection: $model.view) {
                 ForEach(SpectrumView.allCases, id: \.self) { Text($0.title).tag($0) }
