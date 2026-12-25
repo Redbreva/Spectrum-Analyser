@@ -3,6 +3,7 @@ import Metal
 import QuartzCore
 import SpectrumCore
 import SwiftUI
+import simd
 
 /// Draws the moving parts of the picture: spectrum, waterfall and level meters.
 @MainActor
@@ -11,7 +12,7 @@ final class SpectrumRenderer {
         var position: SIMD2<Float>      // points, y down
         var local: SIMD2<Float>         // y: height above the baseline in points; x: fraction of full height
         var colour: SIMD4<Float>
-        var kind: Float                 // 0 plain, 1 segmented bar, 2 fading fill, 3 segmented bar in its own colour
+        var kind: Float                 // 0 plain, 1 segmented bar, 2 solid fill, 3 segmented bar in its own colour, 4 solid fill in its own colour
         var pad: Float = 0
         var pad2: SIMD2<Float> = .zero
     }
@@ -21,6 +22,20 @@ final class SpectrumRenderer {
         var quietest: Float, range: Float                       // dB, from its darkest colour to its brightest
         var liftLow: Float, liftHigh: Float                     // dB, at the ends of the frequency axis
         var pad: Float = 0
+    }
+
+    /// Where one curve goes and how it looks. Its shape is worked out from the levels by the graphics processor.
+    private struct Curve {
+        var size: SIMD2<Float>, origin: SIMD2<Float>        // origin: the left end of its baseline
+        var step: Float, tall: Float, ceiling: Float        // points
+        var bottomDB: Float, spanDB: Float, reach: Float
+        var pitchStep: Float
+        var last: UInt32
+        var fillTop: Float, fillFoot: Float                 // how strongly the colour shows under the line
+        var fade: Float, pale: Float                        // the line: towards the panel, towards white
+        var byPitch: Float
+        var width: Float = 1, alpha: Float = 1
+        var isHidden: Float = 0                             // partly, by the next curve forward
     }
 
     static let shader = """
@@ -38,10 +53,72 @@ final class SpectrumRenderer {
         return o;
     }
 
+    struct Curve {
+        float2 size, origin;
+        float step, tall, ceiling, bottomDB, spanDB, reach, pitchStep;
+        uint last;
+        float fillTop, fillFoot, fade, pale, byPitch, width, alpha, isHidden;
+    };
+    constant float3 panel = float3(\(BarColours.quiet.x), \(BarColours.quiet.y), \(BarColours.quiet.z));
+
+    static float curve_height(int i, const device float *levels, constant Curve &c) {
+        return clamp((levels[clamp(i, 0, int(c.last))] - c.bottomDB) / c.spanDB, 0.0, 1.0);
+    }
+    static float2 curve_point(int i, const device float *levels, constant Curve &c) {
+        return float2(c.origin.x + c.step * clamp(i, 0, int(c.last)), max(c.ceiling, c.origin.y - c.tall * curve_height(i, levels, c)));
+    }
+    static float3 curve_colour(int i, const device float *levels, constant Curve &c, constant float4 *scheme) {
+        float t = c.byPitch > 0 ? i * c.pitchStep : curve_height(i, levels, c) / c.reach;
+        return scheme[int(clamp(t, 0.0, 1.0) * \(BarColours.tableSize - 1) + 0.5)].rgb;
+    }
+
+    // Two corners for each level: on the curve, then on the baseline, or just inside the next curve
+    // forward (n) if that hides the rest. n may have two points for each of these.
+    vertex Varying curve_fill(uint id [[vertex_id]], const device float *levels [[buffer(0)]], constant Curve &c [[buffer(1)]],
+                              constant float4 *scheme [[buffer(2)]], const device float *nearer [[buffer(3)]], constant Curve &n [[buffer(4)]]) {
+        int i = id / 2;
+        bool foot = id & 1;
+        float2 p = curve_point(i, levels, c);
+        float up = 1;                                   // how far up from the baseline to the curve
+        if (foot) {
+            float top = p.y, low = c.origin.y;
+            if (c.isHidden > 0) {
+                int every = n.last > c.last ? 2 : 1, j = i * every;
+                float lowest = max3(curve_point(j - 1, nearer, n).y, curve_point(j, nearer, n).y, curve_point(j + 1, nearer, n).y);
+                low = clamp(lowest + 3, top, max(top, low));
+            }
+            p.y = low;
+            up = c.origin.y - top > 0.01 ? (c.origin.y - low) / (c.origin.y - top) : 0;
+        }
+        Varying o;
+        o.position = float4(p.x / c.size.x * 2 - 1, 1 - p.y / c.size.y * 2, 0, 1);
+        o.local = float2(up * curve_height(i, levels, c) / c.reach, mix(c.fillFoot, c.fillTop, up));
+        o.colour = float4(curve_colour(i, levels, c, scheme), 1);
+        o.kind = c.byPitch > 0 ? 4 : 2;
+        return o;
+    }
+
+    // Two corners for each level: either side of the line.
+    vertex Varying curve_line(uint id [[vertex_id]], const device float *levels [[buffer(0)]], constant Curve &c [[buffer(1)]],
+                              constant float4 *scheme [[buffer(2)]]) {
+        int i = id / 2;
+        float2 along = curve_point(i + 1, levels, c) - curve_point(i - 1, levels, c);
+        float2 across = float2(-along.y, along.x) / max(length(along), 0.001) * c.width / 2;
+        float2 p = curve_point(i, levels, c) + (id & 1 ? across : -across);
+        Varying o;
+        o.position = float4(p.x / c.size.x * 2 - 1, 1 - p.y / c.size.y * 2, 0, 1);
+        o.local = float2(0);
+        o.colour = float4(mix(mix(panel, curve_colour(i, levels, c, scheme), c.fade), float3(1), c.pale), c.alpha);
+        o.kind = 0;
+        return o;
+    }
+
     fragment float4 shape_fragment(Varying in [[stage_in]], constant float4 *scheme [[buffer(2)]]) {
         float4 c = in.colour;
-        if (in.kind > 1.5 && in.kind < 2.5) {
-            c.a *= 0.10 + 0.55 * in.local.x;
+        if (in.kind > 3.5 || (in.kind > 1.5 && in.kind < 2.5)) {
+            // Under a curve: local.x is the height for the colour, local.y how strongly it shows over the panel.
+            if (in.kind < 3.5) c.rgb = scheme[int(clamp(in.local.x, 0.0, 1.0) * \(BarColours.tableSize - 1) + 0.5)].rgb;
+            c.rgb = mix(panel, c.rgb, in.local.y);
         } else if (in.kind > 0.5) {
             if (in.kind < 1.5) c.rgb = scheme[int(clamp(in.local.x, 0.0, 1.0) * \(BarColours.tableSize - 1) + 0.5)].rgb;
             else c.rgb *= 0.55 + 0.45 * min(in.local.x, 1.0);
@@ -71,6 +148,7 @@ final class SpectrumRenderer {
     private unowned let model: AppModel
     private let queue: MTLCommandQueue
     private let shapes: MTLRenderPipelineState, waterfall: MTLRenderPipelineState
+    private let curveFill: MTLRenderPipelineState, curveLine: MTLRenderPipelineState
     private let texture: MTLTexture, waterfallColours: MTLTexture
     private var newest = 0
     private var buffers: [MTLBuffer] = []
@@ -78,6 +156,7 @@ final class SpectrumRenderer {
     private let inFlight = DispatchSemaphore(value: 3)
     private var multisample: MTLTexture?
     private var vertices: [Vertex] = []
+    private var curves: [([Float], Curve)] = []         // furthest first
     private var colours = BarColours.blue
     private var colourTable = BarColours.blue.table
     static let rows = 720                               // 12 seconds, of which a few rows are never shown
@@ -92,9 +171,9 @@ final class SpectrumRenderer {
         live = LiveDisplay(model: model)
         do {
             let library = try d.makeLibrary(source: Self.shader, options: nil)
-            func pipeline(_ fragment: String) throws -> MTLRenderPipelineState {
+            func pipeline(_ fragment: String, _ vertex: String = "shape_vertex") throws -> MTLRenderPipelineState {
                 let p = MTLRenderPipelineDescriptor()
-                p.vertexFunction = library.makeFunction(name: "shape_vertex")
+                p.vertexFunction = library.makeFunction(name: vertex)
                 p.fragmentFunction = library.makeFunction(name: fragment)
                 p.rasterSampleCount = 4
                 let c = p.colorAttachments[0]!
@@ -108,6 +187,8 @@ final class SpectrumRenderer {
             }
             shapes = try pipeline("shape_fragment")
             waterfall = try pipeline("waterfall_fragment")
+            curveFill = try pipeline("shape_fragment", "curve_fill")
+            curveLine = try pipeline("shape_fragment", "curve_line")
         } catch {
             NSLog("Spectrum Analyser: %@", "\(error)")
             return nil
@@ -174,6 +255,7 @@ final class SpectrumRenderer {
 
     private func build(_ size: CGSize) -> Int {
         vertices.removeAll(keepingCapacity: true)
+        curves.removeAll(keepingCapacity: true)
         let bare = model.fullScreen.isOn
         let p = Metrics.plot(size, bare: bare)
         let peaks = model.showPeaks && !bare
@@ -238,20 +320,53 @@ final class SpectrumRenderer {
             func path(_ v: [Float]) -> [CGPoint] {
                 v.indices.map { CGPoint(x: p.minX + p.width * FrequencyAxis.position(b.centre[$0]), y: y(v[$0])) }
             }
-            let out = path(live.output.level)
-            func v(_ q: CGPoint) -> Vertex {
-                Vertex(position: [Float(q.x), Float(q.y)], local: [Float((p.maxY - q.y) / p.height), 0], colour: blue * [0.55, 0.65, 0.85, 1], kind: 2)
+            let reach = max(0.05, fraction(live.colourTop))                // the height that gets the top colour
+
+            /// One curve, solid down to its own baseline so that it hides what is behind it. Away runs from
+            /// 0 for now to 1 for the oldest, which is further back: higher, smaller and fainter. It goes
+            /// straight back, so that a held note is a ridge above its own frequency.
+            func curve(_ levels: [Float], every: Int, away: Float) {
+                let far: Float = 0.8, near = 1 / (1 + far * away), back = (1 - near) * (1 + far) / far
+                let isNow = away == 0, fade = isNow ? 1 : (1 - away) * 0.75
+                curves.append((levels, Curve(
+                    size: [Float(size.width), Float(size.height)], origin: [Float(p.minX), Float(p.maxY - p.height * 0.48 * CGFloat(back))],
+                    step: Float(p.width) * Float(every) / Float(b.count - 1), tall: Float(p.height) * near, ceiling: Float(p.minY),
+                    bottomDB: LiveDisplay.bottomDB, spanDB: Float(span), reach: reach, pitchStep: 1 / Float(levels.count - 1), last: UInt32(levels.count - 1),
+                    fillTop: isNow ? 0.62 : 0.30 * fade, fillFoot: isNow ? 0.10 : 0, fade: fade, pale: isNow ? 0.35 : 0,
+                    byPitch: colours.isByPitch ? 1 : 0)))
             }
-            for i in 1..<out.count {
-                let a = out[i - 1], c = out[i], d = CGPoint(x: a.x, y: p.maxY), e = CGPoint(x: c.x, y: p.maxY)
-                vertices += [v(a), v(c), v(d), v(c), v(e), v(d)]
+            for (i, levels) in live.trail.enumerated().reversed() where levels.count * 2 >= b.count {
+                let away = (Float(i) + live.trailFraction) / Float(LiveDisplay.trailLength)
+                if away > 0.004 && away < 1 { curve(levels, every: 2, away: away) }
             }
-            // One faint line at a time: the original if it is showing, otherwise the recent peaks.
+            curve(live.output.level, every: 1, away: 0)
+            // One faint line at a time: the original if it is showing, otherwise the recent peaks. The trail
+            // shows where the sound has been already.
             if !original.isEmpty { line(path(original), width: 1.5, neutral) }
-            else if peaks { line(path(live.output.peak), width: 1, pale * [1, 1, 1, 0.45]) }
-            line(out, width: 2, blue)
+            else if peaks && !model.showTrail { line(path(live.output.peak), width: 1, pale * [1, 1, 1, 0.45]) }
         }
         return waterfallStart
+    }
+
+    private func drawCurves(_ encoder: MTLRenderCommandEncoder) {
+        encoder.setVertexBytes(colourTable, length: MemoryLayout<SIMD4<Float>>.stride * colourTable.count, index: 2)
+        for (i, (levels, look)) in curves.enumerated() {
+            let nearer = curves[min(i + 1, curves.count - 1)].0
+            var inFront = curves[min(i + 1, curves.count - 1)].1
+            encoder.setVertexBytes(nearer, length: MemoryLayout<Float>.stride * nearer.count, index: 3)
+            encoder.setVertexBytes(&inFront, length: MemoryLayout<Curve>.stride, index: 4)
+            encoder.setVertexBytes(levels, length: MemoryLayout<Float>.stride * levels.count, index: 0)
+            func draw(_ pipeline: MTLRenderPipelineState, width: Float = 1, alpha: Float = 1) {
+                var c = look
+                c.width = width; c.alpha = alpha; c.isHidden = i + 1 < curves.count ? 1 : 0
+                encoder.setRenderPipelineState(pipeline)
+                encoder.setVertexBytes(&c, length: MemoryLayout<Curve>.stride, index: 1)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: levels.count * 2)
+            }
+            draw(curveFill)
+            if look.pale > 0 { draw(curveLine, width: 7, alpha: 0.16) }     // a soft glow for the newest
+            draw(curveLine, width: look.pale > 0 ? 2 : 1.25)
+        }
     }
 
     /// Draws into target; size is in points, scale is pixels per point.
@@ -291,8 +406,11 @@ final class SpectrumRenderer {
         encoder.setFragmentTexture(waterfallColours, index: 1)
         encoder.setRenderPipelineState(shapes)
         if split > 0 { encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: min(split, count)) }
+        if !curves.isEmpty { drawCurves(encoder) }
         if count > split {
-            if model.view == .waterfall { encoder.setRenderPipelineState(waterfall) }
+            encoder.setVertexBuffer(buffer, offset: 0, index: 0)           // the curves had their own
+            encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+            encoder.setRenderPipelineState(model.view == .waterfall ? waterfall : shapes)
             encoder.drawPrimitives(type: .triangle, vertexStart: split, vertexCount: count - split)
         }
         encoder.endEncoding()

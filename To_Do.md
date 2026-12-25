@@ -14,3 +14,11 @@ displays in commercial apps are more intuitive. Built the same day, and approved
       before, the low part of a drum beat was drawn up to 150 ms later than the high part.
 - [x] Time running left to right, with downwards kept as a choice.
 - [x] Mark to try it on his own music and say whether anything needs adjusting: "Much better".
+
+## 2. Make the curve as interesting as the other two views
+
+Raised by Mark on 25 December 2026, after the new waterfall. Built the same day, and approved by Mark after trying it on his own music.
+
+- [x] Share the colour schemes, by loudness (or by pitch for Rainbow).
+- [x] A trail of recent curves drifting back into the empty space above, with a switch to turn it off.
+- [x] Mark to try it on his own music and say whether anything needs adjusting: "looks good".

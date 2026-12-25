@@ -106,9 +106,8 @@ struct SpectrumPanel: View {
     private var legend: some View {
         HStack(spacing: 14) {
             key("Output") { RoundedRectangle(cornerRadius: 1.5)
-                    .fill(LinearGradient(gradient: model.view == .bars ? model.barColours.gradient : Gradient(colors: [Theme.sound]),
-                                         startPoint: .leading, endPoint: .trailing))
-                    .frame(width: model.view == .bars ? 26 : 12, height: 8) }
+                    .fill(LinearGradient(gradient: model.barColours.gradient, startPoint: .leading, endPoint: .trailing))
+                    .frame(width: 26, height: 8) }
             if model.showOriginal && model.isChangingSound {
                 key("Original") { Rectangle().fill(Theme.original).frame(width: 14, height: 1.5) }
             }

@@ -42,9 +42,9 @@ The coloured **bars** are the sound you hear, the **grey** line is the sound as 
 **amber** sliders are your settings. The amber line is the equaliser's true combined response: what it
 actually does to the sound.
 
-- **Bar colours**: eight schemes, from the button showing the current colours or View › Colours.
-  Most colour by loudness: the top colour goes to the loudest bars in the music at the time, and on the
-  level meters it means close to full scale. Rainbow colours the bars by pitch.
+- **Colours**: eight schemes, shared by all three views, from the button showing the current colours or
+  View › Colours. Most colour by loudness: the top colour goes to the loudest parts of the music at the
+  time, and on the level meters it means close to full scale. Rainbow colours by pitch.
 - **Waterfall** shows the last 12 seconds, in the same colours: dark for quiet, bright for loud. Time runs
   left to right with low notes at the bottom, so a drum beat is an upright stripe and a held note is a level
   line, with fainter lines above it for its overtones. Solo instruments and voices give the clearest picture;
@@ -52,9 +52,13 @@ actually does to the sound.
   frequencies are lifted a little (1.5 dB per octave), so read levels from the bars, not from here. To have
   time run downwards, with frequencies in line with the sliders, use the sliders button in the top bar or
   View › Waterfall Direction.
+- **Curve** shows the finest detail, in the same colours, with the last two and a half seconds drifting away
+  behind it. Each note stays above its own frequency, so a held note makes a ridge and a beat makes a row of
+  hills. Read levels from the bright curve at the front: the ones behind are raised to look further away. For
+  the front curve alone, turn off **Show Trail**, under the sliders button in the top bar.
 - **Peak hold**: the short lines left above the bars and meters at recent peaks, and the faint line above the
-  curve when the original is not showing. Turn them off with **Show Peak Hold**, under the sliders button in
-  the top bar. Full screen never shows them.
+  curve when neither the trail nor the original is showing. Turn them off with **Show Peak Hold**, under the
+  sliders button in the top bar. Full screen never shows them.
 - **Full screen spectrum** shows the bars, curve or waterfall and nothing else, right to the edges.
   Bars and curve are stretched so that the loudest come close to the top. The equaliser carries on working.
   Move the mouse to bring back the top bar; it hides again after a few seconds. The display stays awake

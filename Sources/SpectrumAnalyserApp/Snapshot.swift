@@ -15,6 +15,9 @@ enum Snapshot {
         let shots: [(String, SpectrumView, BandLayout, String, Int, CGSize)] = [
             ("bars", .bars, .ten, "Loudness", 3, CGSize(width: 1240, height: 780)),
             ("curve", .curve, .thirtyOne, "Vocal Clarity", 3, CGSize(width: 1240, height: 780)),
+            ("curve-flat", .curve, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
+            ("curve-plain", .curve, .ten, "Flat", 3, CGSize(width: 900, height: 600)),
+            ("fullscreen-curve", .curve, .ten, "Flat", 3, CGSize(width: 1470, height: 920)),
             ("waterfall", .waterfall, .ten, "Bass Boost", 3, CGSize(width: 1240, height: 780)),
             ("waterfall-down", .waterfall, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
             ("waterfall-smallest", .waterfall, .ten, "Flat", 3, CGSize(width: 900, height: 600)),
@@ -33,6 +36,7 @@ enum Snapshot {
             if name == "smallest" { model.barColours = .traffic }
             let isFull = name.hasPrefix("fullscreen")
             if view == .waterfall { model.barColours = .fire; model.waterfallDirection = name.hasSuffix("down") ? .downwards : .leftToRight }
+            if view == .curve { model.barColours = .aurora; model.showTrail = name != "curve-plain" }
             if isFull { if view == .bars { model.barColours = .traffic }; model.fullScreen.pretend(controls: name.hasSuffix("bar")) }
             model.pretendToRun()
             guard let renderer = SpectrumRenderer(model: model) else { return false }
@@ -70,6 +74,7 @@ enum Snapshot {
             do { try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png")) } catch { return false }
         }
         return saveColours(.bars, to: "colours", folder, options) && saveColours(.waterfall, to: "waterfall-colours", folder, options)
+            && saveColours(.curve, to: "curve-colours", folder, options)
     }
 
     /// A 48 kHz stereo recording, to try the pictures on real music.

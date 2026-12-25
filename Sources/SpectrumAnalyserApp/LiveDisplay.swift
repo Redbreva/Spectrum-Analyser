@@ -39,9 +39,16 @@ final class LiveDisplay {
     /// The lift at each end of the frequency axis, in dB.
     static let waterfallLiftEnds = (low: waterfallLift * Float(log2(FrequencyAxis.low / 1000)), high: waterfallLift * Float(log2(FrequencyAxis.high / 1000)))
 
+    /// The curve as it was at even steps back in time, newest first, with every other point left out.
+    private(set) var trail: [[Float]] = []
+    /// How far towards the next step time has moved on, so that the trail glides.
+    var trailFraction: Float { Float(trailClock) }
+    static let trailLength = 32, trailStepsPerSecond = 12.0
+    private var trailClock = 0.0
+
     private unowned let model: AppModel
     private let analyser = SpectrumAnalyser(), waterfallAnalyser = SpectrumAnalyser.forWaterfall()
-    private static let curveBands = SpectrumAnalyser.Bands.curve(points: 480)
+    private static let curveBands = SpectrumAnalyser.Bands.curve(points: 481)      // odd, so that every other one reaches both ends
     private static let waterfallBands = SpectrumAnalyser.Bands.curve(points: waterfallColumns, width: 1.0 / 24)
     private var perOctave = 3
     private var lastView: SpectrumView?
@@ -74,6 +81,15 @@ final class LiveDisplay {
         measure(bands, live)
         output.update(values, dt: dt)
         loudestOutput.follow(output.level, dt)
+
+        if model.view == .curve && model.showTrail {
+            trailClock += dt * Self.trailStepsPerSecond
+            if trailClock >= 1 {
+                trailClock = trailClock.truncatingRemainder(dividingBy: 1)
+                trail.insert(stride(from: 0, to: output.level.count, by: 2).map { output.level[$0] }, at: 0)
+                if trail.count > Self.trailLength { trail.removeLast() }
+            }
+        } else if !trail.isEmpty { trail = [] }
 
         newRows.removeAll(keepingCapacity: true)
         rowClock = min(rowClock + dt * Self.waterfallRowsPerSecond, 8)

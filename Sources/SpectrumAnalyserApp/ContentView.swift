@@ -99,15 +99,13 @@ struct ContentView: View {
                     Text("10 bars").tag(1); Text("31 bars").tag(3); Text("62 bars").tag(6); Text("124 bars").tag(12)
                 }.fixedSize().labelsHidden().help("How finely the spectrum is divided")
             }
-            if model.view != .curve {
-                Menu {
-                    BarColoursPicker(model: model)
-                } label: { Image(nsImage: model.barColours.swatch) }
-                .fixedSize().menuIndicator(.hidden)
-                .help("Colours: \(model.barColours.title)")
-                .accessibilityLabel("Colours")
-                .accessibilityValue(model.barColours.title)
-            }
+            Menu {
+                BarColoursPicker(model: model)
+            } label: { Image(nsImage: model.barColours.swatch) }
+            .fixedSize().menuIndicator(.hidden)
+            .help("Colours: \(model.barColours.title)")
+            .accessibilityLabel("Colours")
+            .accessibilityValue(model.barColours.title)
             Menu {
                 if model.view == .waterfall {
                     Section("Time Runs") { WaterfallDirectionPicker(model: model) }
@@ -115,10 +113,12 @@ struct ContentView: View {
                     Picker("Fall", selection: $model.fall) { ForEach(FallSpeed.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.inline)
                     Toggle("Show Original", isOn: $model.showOriginal)
                 }
+                if model.view == .curve { Toggle("Show Trail", isOn: $model.showTrail) }
                 Toggle("Show Peak Hold", isOn: $model.showPeaks).disabled(model.fullScreen.isOn)
             } label: { Image(systemName: "slider.horizontal.3") }
             .fixedSize().menuIndicator(.hidden)
             .help(model.view == .waterfall ? "Which way time runs, and whether to show peak hold lines on the meters"
+                  : model.view == .curve ? "How fast the curve falls, and whether to show the original sound, the trail and peak hold lines"
                   : "How fast the bars fall, and whether to show the original sound and peak hold lines")
             .accessibilityLabel("Display options")
             Picker("View", selection: $model.view) {
