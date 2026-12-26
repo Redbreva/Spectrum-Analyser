@@ -12,7 +12,8 @@ import SpectrumCore
 ///   --quit-after <s>      quit after that many seconds
 ///   --source <bundle id>  listen to one app
 ///   --view <name>         start with bars, curve or waterfall
-///   --boost <Hz>,<dB>     set one slider (repeatable); any of the last four leaves saved settings alone
+///   --full-screen         go to the full screen spectrum after a second, and leave it two seconds before quitting
+///   --boost <Hz>,<dB>     set one slider (repeatable); any of the last five leaves saved settings alone
 struct LaunchOptions {
     var snapshotFolder: String?
     var musicFile: String?
@@ -21,10 +22,11 @@ struct LaunchOptions {
     var quitAfter: Double?
     var source: String?
     var view: SpectrumView?
+    var fullScreen = false
     var boosts: [(Double, Double)] = []
 
     var isSnapshot: Bool { snapshotFolder != nil }
-    var usesSavedSettings: Bool { !isSnapshot && logFile == nil && source == nil && view == nil && boosts.isEmpty }
+    var usesSavedSettings: Bool { !isSnapshot && logFile == nil && source == nil && view == nil && !fullScreen && boosts.isEmpty }
 
     init(_ arguments: [String]) {
         var i = 1
@@ -38,6 +40,7 @@ struct LaunchOptions {
             case "--quit-after": quitAfter = Double(next); i += 1
             case "--source": source = next; i += 1
             case "--view": view = SpectrumView(rawValue: next); i += 1
+            case "--full-screen": fullScreen = true
             case "--boost":
                 let p = next.split(separator: ",").compactMap { Double($0) }
                 if p.count == 2 { boosts.append((p[0], p[1])) }
@@ -62,6 +65,7 @@ struct LaunchOptions {
 
     @MainActor func report(_ model: AppModel, tick: Int) {
         if let quitAfter, Double(tick) * 0.05 >= quitAfter { NSApp.terminate(nil); return }
+        if fullScreen, tick == 20 || tick == quitAfter.map({ Int($0 * 20) - 40 }) { model.fullScreen.toggle() }
         guard let logFile, tick % 10 == 0 else { return }
         let bands = SpectrumAnalyser.Bands.perOctave(1)
         func levels(_ h: eq_history) -> [Double] {

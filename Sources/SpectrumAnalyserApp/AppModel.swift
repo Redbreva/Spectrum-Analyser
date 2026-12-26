@@ -158,7 +158,6 @@ final class AppModel {
         }
         options.adjust(self)
         applyEqualiser()
-        fullScreen.isPlaying = { [weak self] in self.map { $0.isOn && $0.sourceIsPlaying } ?? false }
     }
 
     // MARK: Connecting

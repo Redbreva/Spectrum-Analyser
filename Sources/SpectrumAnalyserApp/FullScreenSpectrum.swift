@@ -7,8 +7,6 @@ final class FullScreenSpectrum {
     private(set) var isOn = false
     private(set) var showsControls = false
 
-    /// Whether music is playing, which is when the display should be kept awake.
-    @ObservationIgnored var isPlaying: () -> Bool = { false }
     @ObservationIgnored private weak var window: NSWindow?
     @ObservationIgnored private var madeWindowFullScreen = false      // or it already was
     @ObservationIgnored private var changingSince: Date?              // macOS is animating the window
@@ -74,6 +72,7 @@ final class FullScreenSpectrum {
         let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        keepAwake(true)
     }
 
     private func finish() {
@@ -96,7 +95,6 @@ final class FullScreenSpectrum {
     }
 
     private func tick() {
-        keepAwake(isPlaying())
         guard showsControls, openMenus == 0, Date().timeIntervalSince(lastMoved) > Self.hideAfter else { return }
         let height = window?.contentView?.bounds.height ?? 0
         if pointer.y > height - Self.barHeight, pointer.y <= height { return }      // resting on the bar
@@ -104,9 +102,11 @@ final class FullScreenSpectrum {
         NSCursor.setHiddenUntilMouseMoves(true)
     }
 
+    /// Holds off sleep, the display turning off and the screen saver for as long as full screen lasts. It does
+    /// not depend on music playing: the screen saver would start the moment a long-idle Mac reached a pause.
     private func keepAwake(_ on: Bool) {
         if on, awake == nil {
-            awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .idleDisplaySleepDisabled],
+            awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled],
                                                           reason: "Showing the spectrum full screen")
         } else if !on, let a = awake {
             ProcessInfo.processInfo.endActivity(a)

@@ -61,8 +61,8 @@ actually does to the sound.
   sliders button in the top bar. Full screen never shows them.
 - **Full screen spectrum** shows the bars, curve or waterfall and nothing else, right to the edges.
   Bars and curve are stretched so that the loudest come close to the top. The equaliser carries on working.
-  Move the mouse to bring back the top bar; it hides again after a few seconds. The display stays awake
-  while music is playing.
+  Move the mouse to bring back the top bar; it hides again after a few seconds. The Mac stays
+  awake and the screen saver stays off until you leave full screen, even when the music is paused.
 - **Auto Level** listens to the result and turns it down only if your settings would push it over full
   scale, and only as far as needed. Boost a band the music hardly uses and nothing else gets quieter.
   It shows how much it is taking off, and eases back slowly when it is no longer needed. With it off, a
