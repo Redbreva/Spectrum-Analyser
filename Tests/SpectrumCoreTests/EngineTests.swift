@@ -243,6 +243,103 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(eq_auto_reduction(e), 0)                               // sliders down: straight back
     }
 
+    /// A steady chord on an organ-like sound: nothing in it for the voice isolation to keep.
+    private func chord(_ n: Int) -> [Float] {
+        let notes = [130.81, 164.81, 196.0].map { f in (1...6).map { sine(f * Double($0), 0.12 / Float($0), n) } }.flatMap { $0 }
+        return (0..<n).map { i in notes.reduce(0) { $0 + $1[i] } }
+    }
+
+    func testVocalsAtNormalLeaveSoundAlone() throws {
+        let plain = engine(), e = engine()
+        defer { eq_destroy(plain); eq_destroy(e) }
+        try XCTSkipUnless(eq_load_vocals(e))
+        let x = chord(48000)
+        XCTAssertEqual(run(plain, x).0, run(e, x).0)
+        XCTAssertEqual(eq_vocals_delay(e), 0)
+    }
+
+    func testOnlyVocalsTakesOutTheMusicAndLetsGo() throws {
+        let e = engine(); defer { eq_destroy(e) }
+        try XCTSkipUnless(eq_load_vocals(e))
+        let x = chord(96000), tail = 86400..<96000
+        eq_set_vocals(e, 1)
+        let only = run(e, x).0
+        XCTAssertLessThan(20 * log10(rms(only[tail]) / rms(x[tail])), -20)
+
+        // The original shown beside it is the untouched sound, delayed to match.
+        let late = Int((eq_vocals_delay(e) * 48000).rounded())
+        XCTAssertGreaterThan(late, 0)
+        var l = [Float](repeating: 0, count: 9600), r = l
+        eq_read_history(e, EQ_HISTORY_INPUT, &l, &r, 9600)
+        XCTAssertEqual(l, Array(x[(96000 - 9600 - late)..<(96000 - late)]))
+
+        // Back at normal the sound is exact again, with no delay beyond the limiter's.
+        eq_set_vocals(e, 0)
+        let after = run(e, x).0, look = Int(eq_latency(e))
+        XCTAssertEqual(eq_vocals_delay(e), 0)
+        XCTAssertEqual(Array(after[tail]), Array(x[(tail.lowerBound - look)..<(tail.upperBound - look)]))
+    }
+
+    func testVocalsNeverClickWhileMoving() throws {
+        let e = engine(); defer { eq_destroy(e) }
+        try XCTSkipUnless(eq_load_vocals(e))
+        let x = chord(24000), steepest = zip(x, x.dropFirst()).map { abs($1 - $0) }.max()!
+        run(e, x)
+        var last: Float?
+        for amount: Float in [-1, -1, 0.5, 0, -0.3, 1, 1, 0, 0, 0, 0] {
+            eq_set_vocals(e, amount)
+            let y = run(e, x).0
+            if let last { XCTAssertLessThan(abs(y[0] - last), steepest * 1.5 + 0.01) }
+            // Between the joins in the test sound itself.
+            for (a, b) in zip(y[8000...], y[8001...]) { XCTAssertLessThan(abs(b - a), steepest * 1.5 + 0.01) }
+            last = y.last
+        }
+    }
+
+    func testVocalsOnDisplayOnlyLeaveSoundAlone() throws {
+        let plain = engine(), e = engine()
+        defer { eq_destroy(plain); eq_destroy(e) }
+        try XCTSkipUnless(eq_load_vocals(e))
+        for x in [plain, e] { eq_set_filter_gain(x, 2, 6) }
+        eq_set_vocals_shown_only(e, true)
+        eq_set_vocals(e, 1)
+        let x = chord(96000)
+        XCTAssertEqual(run(plain, x).0, run(e, x).0)
+        XCTAssertEqual(eq_vocals_delay(e), 0)
+
+        // The display sees the music gone, beside the original from the same moment.
+        var l = [Float](repeating: 0, count: 9600), r = l
+        eq_read_history(e, EQ_HISTORY_OUTPUT, &l, &r, 9600)
+        XCTAssertLessThan(20 * log10(rms(l[...]) / rms(x[86400...])), -20)
+        eq_read_history(e, EQ_HISTORY_INPUT, &l, &r, 9600)
+        eq_set_vocals_shown_only(e, false)
+        run(e, x)
+        let late = Int((eq_vocals_delay(e) * 48000).rounded())
+        XCTAssertGreaterThan(late, 0)
+        XCTAssertEqual(l, Array(x[(96000 - 9600 - late)..<(96000 - late)]))
+    }
+
+    func testVocalsNeverClickWhenChangingOver() throws {
+        let e = engine(); defer { eq_destroy(e) }
+        try XCTSkipUnless(eq_load_vocals(e))
+        let x = chord(24000), steepest = zip(x, x.dropFirst()).map { abs($1 - $0) }.max()!
+        eq_set_vocals(e, -1)
+        run(e, x + x)
+        for shownOnly in [true, false, true, true, false, false] {
+            eq_set_vocals_shown_only(e, shownOnly)
+            let y = run(e, x).0
+            for (a, b) in zip(y, y.dropFirst()) { XCTAssertLessThan(abs(b - a), steepest * 1.5 + 0.01) }
+        }
+    }
+
+    func testBadInputDoesNotStickInVocals() throws {
+        let e = engine(); defer { eq_destroy(e) }
+        try XCTSkipUnless(eq_load_vocals(e))
+        eq_set_vocals(e, -1)
+        run(e, [Float](repeating: .nan, count: 4800) + [Float](repeating: .infinity, count: 4800))
+        XCTAssertTrue(run(e, chord(48000)).0.allSatisfy(\.isFinite))
+    }
+
     func testListeningIsSilent() {
         let e = engine(); defer { eq_destroy(e) }
         eq_set_output_enabled(e, false)

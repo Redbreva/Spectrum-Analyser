@@ -26,6 +26,8 @@ enum Snapshot {
             ("flat", .bars, .ten, "Flat", 6, CGSize(width: 1240, height: 780)),
             ("fullscreen", .bars, .ten, "Loudness", 12, CGSize(width: 1470, height: 920)),
             ("fullscreen-bar", .bars, .ten, "Loudness", 12, CGSize(width: 1470, height: 920)),
+            ("vocals", .bars, .ten, "Loudness", 3, CGSize(width: 1240, height: 780)),
+            ("smallest-vocals", .bars, .ten, "Loudness", 3, CGSize(width: 900, height: 600)),
             ("bars-notes", .bars, .ten, "Flat", 12, CGSize(width: 1240, height: 780)),
             ("curve-notes", .curve, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
             ("waterfall-notes", .waterfall, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
@@ -42,12 +44,15 @@ enum Snapshot {
             model.view = view
             model.perOctave = detail
             if name == "smallest" { model.barColours = .traffic }
+            if name.hasSuffix("vocals") { model.vocals = name == "vocals" ? 1 : -0.6 }
+            model.vocalsShownOnly = name == "smallest-vocals"
+            if name == "smallest-vocals" { model.level = 12 }        // everything in the bar at its widest
             model.showNotes = name.hasSuffix("notes")
             let isFull = name.hasPrefix("fullscreen")
             if view == .waterfall { model.barColours = .fire; model.waterfallDirection = name.contains("down") ? .downwards : .leftToRight }
             if view == .curve { model.barColours = .aurora; model.showTrail = name != "curve-plain" }
             if isFull { if view == .bars { model.barColours = .traffic }; model.fullScreen.pretend(controls: name.hasSuffix("bar")) }
-            model.pretendToRun()
+            model.pretendToRun(limiting: name == "smallest-vocals")
             guard let renderer = SpectrumRenderer(model: model) else { return false }
 
             var music = Music(recording: options.musicFile.flatMap(recording) ?? [])

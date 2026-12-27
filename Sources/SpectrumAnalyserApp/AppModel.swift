@@ -33,6 +33,8 @@ struct SavedSettings: Codable {
     var level = 0.0
     var autoLevel = true
     var bypass = false
+    var vocals = 0.0
+    var vocalsShownOnly = false
     var view = SpectrumView.bars
     var perOctave = 3
     var fall = FallSpeed.medium
@@ -55,11 +57,12 @@ extension SavedSettings {
             if let v = try? c.decodeIfPresent(T.self, forKey: key) { into = v }
         }
         read(.isOn, &isOn); read(.layout, &layout); read(.gains, &gains); read(.level, &level)
-        read(.autoLevel, &autoLevel); read(.bypass, &bypass); read(.view, &view); read(.perOctave, &perOctave)
+        read(.autoLevel, &autoLevel); read(.bypass, &bypass); read(.vocals, &vocals); read(.vocalsShownOnly, &vocalsShownOnly); read(.view, &view); read(.perOctave, &perOctave)
         read(.fall, &fall); read(.showOriginal, &showOriginal); read(.showPeaks, &showPeaks); read(.showTrail, &showTrail); read(.showNotes, &showNotes); read(.barColours, &barColours)
         read(.waterfallDirection, &waterfallDirection); read(.presets, &presets)
         sourceID = try? c.decodeIfPresent(String.self, forKey: .sourceID)
         sourceName = try? c.decodeIfPresent(String.self, forKey: .sourceName)
+        vocals = min(max(vocals, -1), 1)
         if gains.count != layout.rawValue { gains = [Double](repeating: 0, count: layout.rawValue) }
         presets.removeAll { $0.gains.count != $0.layout.rawValue }
     }
@@ -106,6 +109,16 @@ final class AppModel {
     var level = 0.0 { didSet { if level != oldValue { applyEqualiser() } } }
     var autoLevel = true { didSet { if autoLevel != oldValue { applyEqualiser() } } }
     var bypass = false { didSet { if bypass != oldValue { applyEqualiser() } } }
+    /// -1 for no vocals, 0 for the sound as it is, 1 for only vocals.
+    var vocals = 0.0 { didSet { if vocals != oldValue { applyVocals() } } }
+    /// Whether that changes only the display and leaves the sound alone.
+    var vocalsShownOnly = false {
+        didSet { if vocalsShownOnly != oldValue { eq_set_vocals_shown_only(engine, vocalsShownOnly); save() } }
+    }
+    /// Extra delay to the sound while the vocals are being separated, in seconds.
+    private(set) var vocalsDelay = 0.0
+    /// False if this Mac turns out not to offer voice isolation.
+    private(set) var canSeparateVocals = true
     private(set) var userPresets: [Preset] = []
     static let responsePoints = 361
 
@@ -155,13 +168,15 @@ final class AppModel {
         if options.usesSavedSettings, let data = UserDefaults.standard.data(forKey: Self.settingsKey),
            let s = try? JSONDecoder().decode(SavedSettings.self, from: data) {
             isOn = s.isOn; sourceID = s.sourceID; sourceName = s.sourceName
-            layout = s.layout; gains = s.gains; level = s.level; autoLevel = s.autoLevel; bypass = s.bypass
+            layout = s.layout; gains = s.gains; level = s.level; autoLevel = s.autoLevel; bypass = s.bypass; vocals = s.vocals; vocalsShownOnly = s.vocalsShownOnly
             view = s.view; perOctave = s.perOctave; fall = s.fall; showOriginal = s.showOriginal; showPeaks = s.showPeaks; barColours = s.barColours
             waterfallDirection = s.waterfallDirection; showTrail = s.showTrail; showNotes = s.showNotes
             userPresets = s.presets
         }
         options.adjust(self)
         applyEqualiser()
+        eq_set_vocals(engine, Float(vocals))
+        eq_set_vocals_shown_only(engine, vocalsShownOnly)
     }
 
     // MARK: Connecting
@@ -206,7 +221,7 @@ final class AppModel {
     }
 
     /// Stands in for a connection when pictures are made for the documentation.
-    func pretendToRun() { status = .running; deviceName = "MacBook Air Speakers"; delay = 0.023 }
+    func pretendToRun(limiting: Bool = false) { self.limiting = limiting; status = .running; deviceName = "MacBook Air Speakers"; delay = 0.023 }
 
     func useSource(id: String) { sourceID = id; sourceName = id }
 
@@ -243,12 +258,12 @@ final class AppModel {
         status = .starting
         // Silence the original only once sound has really arrived. Without permission macOS sends
         // silence, and muting then would leave the Mac with no sound at all.
-        let mute = hasHeardSound
+        let mute = hasHeardSound, separate = vocals != 0
         nonisolated(unsafe) let engine = engine
         control.async { [self] in
             session?.stop()
             session = nil
-            let result = Result { try TapSession(engine: engine, target: target, mute: mute) }
+            let result = Result { try TapSession(engine: engine, target: target, mute: mute, vocals: separate) }
             if case .success(let s) = result { session = s }
             DispatchQueue.main.async { MainActor.assumeIsolated { self.connected(mine, result, mute) } }
         }
@@ -304,6 +319,8 @@ final class AppModel {
             let now = eq_take_limiter_gain(engine) < 0.98 && status == .running && !autoLevel
             if now != limiting { limiting = now }
             readAutoLevel()
+            let extra = eq_vocals_delay(engine)
+            if extra != vocalsDelay { vocalsDelay = extra }
         }
         if ticks % 20 == 0 { everySecond() }
         options.report(self, tick: ticks)
@@ -353,8 +370,8 @@ final class AppModel {
     // MARK: Equaliser
 
     var isFlat: Bool { gains.allSatisfy { $0 == 0 } }
-    /// Whether what comes out differs from what went in.
-    var isChangingSound: Bool { !bypass && (!isFlat || level != 0) }
+    /// Whether what is shown differs from what came in.
+    var isChangingSound: Bool { vocals != 0 || (!bypass && (!isFlat || level != 0)) }
 
     func setGain(_ band: Int, _ db: Double) {
         guard gains.indices.contains(band) else { return }
@@ -400,6 +417,20 @@ final class AppModel {
         save()
     }
 
+    // MARK: Vocals
+
+    private func applyVocals() {
+        eq_set_vocals(engine, Float(vocals))
+        save()
+        guard vocals != 0 else { return }
+        // On the control queue, so that it never overlaps with connecting. Does nothing if it is ready.
+        nonisolated(unsafe) let engine = engine
+        control.async {
+            if eq_load_vocals(engine) { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.canSeparateVocals = false; self.vocals = 0 } }
+        }
+    }
+
     // MARK: Presets
 
     var currentPreset: Preset? {
@@ -437,7 +468,7 @@ final class AppModel {
     private func saveNow() {
         guard options.usesSavedSettings else { return }
         let s = SavedSettings(isOn: isOn, sourceID: sourceID, sourceName: sourceName, layout: layout, gains: gains,
-                              level: level, autoLevel: autoLevel, bypass: bypass, view: view, perOctave: perOctave,
+                              level: level, autoLevel: autoLevel, bypass: bypass, vocals: vocals, vocalsShownOnly: vocalsShownOnly, view: view, perOctave: perOctave,
                               fall: fall, showOriginal: showOriginal, showPeaks: showPeaks, showTrail: showTrail, showNotes: showNotes, barColours: barColours,
                               waterfallDirection: waterfallDirection, presets: userPresets)
         if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: Self.settingsKey) }

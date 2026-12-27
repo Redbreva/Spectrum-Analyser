@@ -130,7 +130,7 @@ final class TapSession {
     private var aggregate = AudioObjectID(0)
     private var proc: AudioDeviceIOProcID?
 
-    init(engine: OpaquePointer, target: Target, mute: Bool) throws {
+    init(engine: OpaquePointer, target: Target, mute: Bool, vocals: Bool) throws {
         self.engine = engine
         guard let device = HAL.defaultOutput, let uid = HAL.string(device, kAudioDevicePropertyDeviceUID) else {
             throw AudioFailure(message: "No sound output device was found.")
@@ -194,6 +194,7 @@ final class TapSession {
         eq_set_output_channels(engine, Int32(max(1, stereo.0)) - 1, Int32(max(1, stereo.1)) - 1)
         eq_set_output_enabled(engine, mute)
         eq_prepare(engine, sampleRate)
+        if vocals { _ = eq_load_vocals(engine) }
         let buffer = Double(HAL.value(newDevice, kAudioDevicePropertyBufferFrameSize, UInt32(512)) ?? 512)
         delay = (2 * buffer + Double(eq_latency(engine))) / sampleRate
 

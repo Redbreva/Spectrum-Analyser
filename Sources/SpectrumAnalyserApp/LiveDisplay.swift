@@ -177,6 +177,7 @@ enum Metrics {
     static let meterWidth: CGFloat = 14, meterGap: CGFloat = 5
 
     /// Where the piano keys go when the notes are showing: along the frequency axis, just outside the picture.
+    /// Beside means on the right, where the newest sound is.
     enum Keys { case none, below, beside }
     static let keyLength: CGFloat = 24
 
@@ -185,7 +186,7 @@ enum Metrics {
         var p = bare ? CGRect(origin: .zero, size: size)
             : CGRect(x: left, y: top, width: max(10, size.width - left - right), height: max(10, size.height - top - bottom))
         if keys == .below { p.size.height = max(10, p.height - keyLength) }
-        if keys == .beside { p.origin.x += keyLength; p.size.width = max(10, p.width - keyLength) }
+        if keys == .beside { p.size.width = max(10, p.width - keyLength) }
         return p
     }
     /// The level meters share the plot's scale, so they are the same height.

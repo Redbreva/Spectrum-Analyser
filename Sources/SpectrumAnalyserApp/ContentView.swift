@@ -158,18 +158,28 @@ struct ContentView: View {
         case .failed: return ["Not connected"]
         case .listening, .running:
             let rate = (model.sampleRate / 1000).formatted(.number.precision(.fractionLength(0...1)))
-            return [model.deviceName, "\(rate) kHz", "\(Int((model.delay * 1000).rounded())) ms delay"]
+            return [model.deviceName, "\(rate) kHz", "\(Int(((model.delay + model.vocalsDelay) * 1000).rounded())) ms delay"]
         }
     }
 
     // MARK: Equaliser
 
+    /// The two sides share the width equally, so the vocals stay put however the words beside them change.
     private var equaliserBar: some View {
+        HStack(spacing: 12) {
+            equaliserChoices.frame(maxWidth: .infinity, alignment: .leading)
+            VocalsControl(model: model)
+            levelChoices.frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .frame(height: 26)
+    }
+
+    private var equaliserChoices: some View {
         HStack(spacing: 12) {
             Toggle("Equaliser", isOn: Binding(get: { !model.bypass }, set: { model.bypass = !$0 }))
                 .toggleStyle(.switch).controlSize(.small).tint(Theme.setting)
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
-                .help("Compare with the original sound (⌘B)")
+                .help("Compare with the unequalised sound (⌘B)").fixedSize()
 
             Menu {
                 Section("Presets") { ForEach(Preset.builtIn) { presetButton($0) } }
@@ -179,25 +189,36 @@ struct ContentView: View {
                 }
                 Divider()
                 Button("Save As Preset…") { newName = ""; naming = true }
-            } label: { Text(model.currentPreset?.name ?? "Custom") }
+            } label: { Text(presetTitle) }
             .fixedSize().help("Presets")
 
-            Button("Flat") { model.flatten() }.disabled(model.isFlat && model.level == 0).help("Return every slider to 0 (⌘0)")
-            Spacer(minLength: 8)
+            Button("Flat") { model.flatten() }.disabled(model.isFlat && model.level == 0).help("Return every slider to 0 (⌘0)").fixedSize()
+        }
+    }
 
+    private var levelChoices: some View {
+        HStack(spacing: 12) {
             if model.limiting {
-                Label("Limiting peaks", systemImage: "exclamationmark.triangle.fill")
+                ViewThatFits(in: .horizontal) {
+                    Label("Limiting peaks", systemImage: "exclamationmark.triangle.fill").fixedSize()
+                    Label("Limiting peaks", systemImage: "exclamationmark.triangle.fill").labelStyle(.iconOnly)
+                }
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.warning)
                     .help("The sound is louder than full scale, so peaks are being held back. Lower Level, or turn on Auto Level.")
             }
             Toggle(model.autoLevel && model.autoReduction > 0 && !model.bypass ? "Auto Level −\(model.autoReduction) dB" : "Auto Level", isOn: $model.autoLevel)
-                .toggleStyle(.checkbox).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.inkSecond)
+                .toggleStyle(.checkbox).fixedSize().font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.inkSecond)
                 .help("Turns the sound down only when your settings would make it distort, and only as far as needed")
             Picker("Sliders", selection: Binding(get: { model.layout }, set: { model.setLayout($0) })) {
                 ForEach(BandLayout.allCases, id: \.self) { Text($0.title).tag($0) }
             }.pickerStyle(.segmented).labelsHidden().fixedSize()
         }
-        .frame(height: 26)
+    }
+
+    /// Shortened if need be: a menu does not shorten its own title.
+    private var presetTitle: String {
+        let name = model.currentPreset?.name ?? "Custom"
+        return name.count > 15 ? name.prefix(14).trimmingCharacters(in: .whitespaces) + "…" : name
     }
 
     private func presetButton(_ p: Preset) -> some View {

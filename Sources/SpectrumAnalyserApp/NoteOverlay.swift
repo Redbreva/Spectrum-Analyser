@@ -22,7 +22,7 @@ struct NoteOverlay: View {
             /// far end of the keys (1) across it.
             func key(_ a: Double, _ b: Double, to length: CGFloat) -> CGRect {
                 let p = along(a), q = along(b), l = length * Metrics.keyLength
-                return upwards ? CGRect(x: plot.minX - l, y: min(p, q), width: l, height: abs(q - p))
+                return upwards ? CGRect(x: plot.maxX, y: min(p, q), width: l, height: abs(q - p))
                     : CGRect(x: min(p, q), y: plot.maxY, width: abs(q - p), height: l)
             }
             func across(_ a: Double, _ b: Double) -> CGRect {
@@ -58,11 +58,11 @@ struct NoteOverlay: View {
             for n in Tuning.onAxis where Tuning.step(n) == 0 && isReal(n) {
                 let p = along(Double(n) + 0.25), l = Metrics.keyLength * (upwards ? 0.7 : 0.78)
                 if semitone < 6 {        // the keys are too fine to write on, so clear a space
-                    c.fill(Path(roundedRect: CGRect(x: (upwards ? plot.minX - l : p) - 7, y: (upwards ? p : plot.maxY + l) - 5, width: 14, height: 10), cornerRadius: 2),
+                    c.fill(Path(roundedRect: CGRect(x: (upwards ? plot.maxX + l : p) - 7, y: (upwards ? p : plot.maxY + l) - 5, width: 14, height: 10), cornerRadius: 2),
                            with: .color(Color(white: 0.80)))
                 }
                 c.draw(Text(noteName(Tuning.frequency(Double(n)))).font(.system(size: 8, weight: .semibold)).foregroundStyle(Color(white: 0.1)),
-                       at: upwards ? CGPoint(x: plot.minX - l, y: p) : CGPoint(x: p, y: plot.maxY + l), anchor: .center)
+                       at: upwards ? CGPoint(x: plot.maxX + l, y: p) : CGPoint(x: p, y: plot.maxY + l), anchor: .center)
             }
         }
         .allowsHitTesting(false)

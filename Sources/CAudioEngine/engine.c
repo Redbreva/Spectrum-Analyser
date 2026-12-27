@@ -1,6 +1,8 @@
-// The real-time signal path. Nothing in eq_process or eq_io_proc allocates, locks or calls out.
+// The real-time signal path. Nothing in eq_process or eq_io_proc allocates, locks or calls out, except to
+// macOS's voice isolation while Vocals is in use.
 #include "CAudioEngine.h"
 
+#include <AudioToolbox/AudioToolbox.h>
 #include <mach/mach_time.h>
 #include <math.h>
 #include <stdatomic.h>
@@ -12,6 +14,8 @@
 #define BLOCK 32
 #define MAX_LOOKAHEAD 512
 #define SCRATCH 4096
+#define VOICE_RING (1u << 16)              // enough for a third of a second at 192 kHz
+#define VOICE_MASK (VOICE_RING - 1u)
 
 typedef struct {
     double frequency, q;
@@ -23,8 +27,30 @@ typedef struct {
     bool active;
 } filter;
 
+// macOS's voice isolation. It answers late, so the original is delayed to match and the two are mixed here,
+// which lets the amount glide and gives the display an original that lines up with the result.
+typedef struct {
+    AudioUnit unit;
+    int late;                              // frames
+    float *ring[4];                        // what it was given and the original, waiting for the answer
+    uint32_t at;
+    double time;
+    const float *feed[2];                  // what the unit reads during a render
+    // Owned by the audio thread.
+    bool running;
+    bool shown_only;                       // working on a copy for the display, not on the sound
+    double settle;                         // frames before the answer can be trusted
+    double linger;                         // frames to stay in use after returning to normal
+    double blend, amount;                  // 0...1 into the path, and the gliding control
+    float voice[2][SCRATCH], out[2][SCRATCH], original[2][SCRATCH];
+} voice_stage;
+
 struct eq_engine {
     double sample_rate;
+    _Atomic(voice_stage *) voice;
+    _Atomic float vocals;
+    _Atomic float vocals_delay;
+    _Atomic bool vocals_shown_only;
     filter filters[EQ_MAX_FILTERS];
     int filter_count;
 
@@ -67,7 +93,15 @@ struct eq_engine {
     double ticks_to_seconds;
 
     float scratch[4][SCRATCH];
+    float original[2][SCRATCH], finished[2][SCRATCH];
 };
+
+static void free_voice(voice_stage *v) {
+    if (!v) return;
+    if (v->unit) { AudioUnitUninitialize(v->unit); AudioComponentInstanceDispose(v->unit); }
+    for (int c = 0; c < 4; c++) free(v->ring[c]);
+    free(v);
+}
 
 eq_engine *eq_create(void) {
     eq_engine *e = calloc(1, sizeof(eq_engine));
@@ -89,6 +123,7 @@ eq_engine *eq_create(void) {
 
 void eq_destroy(eq_engine *e) {
     if (!e) return;
+    free_voice(atomic_exchange(&e->voice, NULL));
     for (int s = 0; s < 2; s++) for (int c = 0; c < 2; c++) free(e->history[s][c]);
     free(e);
 }
@@ -112,6 +147,8 @@ static void set_coefficients(filter *f) {
 
 void eq_prepare(eq_engine *e, double sample_rate) {
     if (!(sample_rate > 0)) sample_rate = 48000;
+    free_voice(atomic_exchange(&e->voice, NULL));
+    atomic_store(&e->vocals_delay, 0.0f);
     e->sample_rate = sample_rate;
     for (int i = 0; i < e->filter_count; i++) {
         filter *f = &e->filters[i];
@@ -267,8 +304,159 @@ static inline double limiter_step(eq_engine *e, double peak) {
     return 1.0 - e->window_sum / e->look;
 }
 
-void eq_process(eq_engine *e, const float *in_l, const float *in_r, float *out_l, float *out_r, int frames) {
+static OSStatus feed_voice(void *client, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *time,
+                           UInt32 bus, UInt32 frames, AudioBufferList *data) {
+    (void)flags; (void)time; (void)bus;
+    voice_stage *v = client;
+    for (UInt32 b = 0; b < data->mNumberBuffers && b < 2; b++) memcpy(data->mBuffers[b].mData, v->feed[b], frames * sizeof(float));
+    return noErr;
+}
+
+// Fills v->voice with the voice in l and r, v->late frames behind them.
+static bool render_voice(voice_stage *v, const float *l, const float *r, int n) {
+    struct { AudioBufferList list; AudioBuffer second; } io;
+    io.list.mNumberBuffers = 2;
+    for (int c = 0; c < 2; c++) io.list.mBuffers[c] = (AudioBuffer){ 1, (UInt32)(n * sizeof(float)), v->voice[c] };
+    AudioTimeStamp time = { .mSampleTime = v->time, .mFlags = kAudioTimeStampSampleTimeValid };
+    AudioUnitRenderActionFlags flags = 0;
+    v->feed[0] = l; v->feed[1] = r;
+    v->time += n;
+    if (AudioUnitRender(v->unit, &flags, &time, 0, (UInt32)n, &io.list) != noErr) return false;
+    for (int c = 0; c < 2; c++)              // the unit may answer in buffers of its own
+        if (io.list.mBuffers[c].mData != v->voice[c]) memcpy(v->voice[c], io.list.mBuffers[c].mData, n * sizeof(float));
+    return true;
+}
+
+bool eq_load_vocals(eq_engine *e) {
+    if (atomic_load(&e->voice)) return true;
+    AudioComponentDescription what = { kAudioUnitType_Effect, kAudioUnitSubType_AUSoundIsolation, kAudioUnitManufacturer_Apple, 0, 0 };
+    AudioComponent found = AudioComponentFindNext(NULL, &what);
+    voice_stage *v = calloc(1, sizeof(voice_stage));
+    if (!found || !v || AudioComponentInstanceNew(found, &v->unit) != noErr) { free_voice(v); return false; }
+
+    AudioStreamBasicDescription f = {
+        .mSampleRate = e->sample_rate, .mFormatID = kAudioFormatLinearPCM, .mFormatFlags = kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
+        .mBytesPerPacket = 4, .mFramesPerPacket = 1, .mBytesPerFrame = 4, .mChannelsPerFrame = 2, .mBitsPerChannel = 32 };
+    UInt32 most = SCRATCH;
+    AURenderCallbackStruct input = { feed_voice, v };
+    bool ok = AudioUnitSetProperty(v->unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f, sizeof f) == noErr
+        && AudioUnitSetProperty(v->unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &f, sizeof f) == noErr
+        && AudioUnitSetProperty(v->unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &most, sizeof most) == noErr
+        && AudioUnitSetProperty(v->unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &input, sizeof input) == noErr
+        && AudioUnitSetParameter(v->unit, kAUSoundIsolationParam_WetDryMixPercent, kAudioUnitScope_Global, 0, 100, 0) == noErr;
+    // The better of its two kinds arrived in macOS 15.
+    int kind = kAUSoundIsolationSoundType_Voice;
+    if (__builtin_available(macOS 15.0, *)) kind = kAUSoundIsolationSoundType_HighQualityVoice;
+    ok = ok && AudioUnitSetParameter(v->unit, kAUSoundIsolationParam_SoundToIsolate, kAudioUnitScope_Global, 0, kind, 0) == noErr
+        && AudioUnitInitialize(v->unit) == noErr;
+    Float64 seconds = 0;
+    UInt32 size = sizeof seconds;
+    ok = ok && AudioUnitGetProperty(v->unit, kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0, &seconds, &size) == noErr;
+    v->late = (int)lround(seconds * e->sample_rate);
+    for (int c = 0; c < 4; c++) ok = ok && (v->ring[c] = calloc(VOICE_RING, sizeof(float)));
+    ok = ok && v->late >= 0 && v->late < (int)VOICE_RING;
+
+    // The first few answers take much longer than the rest, so get them over with here.
+    for (int i = 0; ok && i < 50; i++) ok = render_voice(v, v->original[0], v->original[1], 512);
+    if (!ok) { free_voice(v); return false; }
+    atomic_store(&e->voice, v);
+    return true;
+}
+
+void eq_set_vocals(eq_engine *e, float a) {
+    if (isfinite(a)) atomic_store_explicit(&e->vocals, a < -1 ? -1 : a > 1 ? 1 : a, memory_order_relaxed);
+}
+void eq_set_vocals_shown_only(eq_engine *e, bool s) { atomic_store_explicit(&e->vocals_shown_only, s, memory_order_relaxed); }
+double eq_vocals_delay(const eq_engine *e) { return atomic_load_explicit(&e->vocals_delay, memory_order_relaxed); }
+
+// Puts the sound in l and r in v->out with more or less voice, and the original that goes with it, delayed to
+// match, in v->original. False when there is nothing to do and the sound should go straight on.
+static bool run_voice(eq_engine *e, voice_stage *v, bool shown_only, const float *l, const float *r, const float *was_l, const float *was_r, int n) {
+    double target = atomic_load_explicit(&e->vocals, memory_order_relaxed), rate = e->sample_rate;
+    if (!v->running) {
+        if (target == 0) return false;
+        // Whatever it last heard has to clear before its answer is any use.
+        v->running = true;
+        v->shown_only = shown_only;
+        v->settle = v->late + 0.1 * rate;
+        v->blend = 0;
+        v->amount = target;
+        for (int c = 0; c < 4; c++) memset(v->ring[c], 0, VOICE_RING * sizeof(float));
+    }
+    // Staying for a moment means the slider can pass through the middle without a skip.
+    if (target != 0) v->linger = rate; else v->linger = fmax(0, v->linger - n);
+    // It cannot do both jobs, so to change over it bows out of one before starting the other.
+    bool leaving = v->shown_only != atomic_load_explicit(&e->vocals_shown_only, memory_order_relaxed);
+    const float *in[4] = { l, r, was_l, was_r };
+    float clean[4][SCRATCH];
+    for (int c = 0; c < 4; c++) for (int k = 0; k < n; k++) clean[c][k] = isfinite(in[c][k]) ? in[c][k] : 0;
+    bool ok = render_voice(v, clean[0], clean[1], n);
+
+    double glide = 1 - exp(-1 / (0.015 * rate)), step = 1 / (0.04 * rate);
+    bool into = ok && v->settle <= 0 && v->linger > 0 && !leaving;
+    for (int k = 0; k < n; k++) {
+        v->amount += (target - v->amount) * glide;
+        if (into) v->blend = fmin(1, v->blend + step); else v->blend = fmax(0, v->blend - step);
+        for (int c = 0; c < 2; c++) {
+            v->ring[c][v->at] = clean[c][k];
+            v->ring[2 + c][v->at] = clean[2 + c][k];
+            uint32_t then = (v->at - (uint32_t)v->late) & VOICE_MASK;
+            double given = v->ring[c][then], was = v->ring[2 + c][then], voice = ok && isfinite(v->voice[c][k]) ? v->voice[c][k] : 0;
+            double made = v->amount < 0 ? given + v->amount * voice : given + v->amount * (voice - given);
+            v->out[c][k] = (float)(clean[c][k] + (made - clean[c][k]) * v->blend);
+            v->original[c][k] = (float)(clean[2 + c][k] + (was - clean[2 + c][k]) * v->blend);
+        }
+        v->at = (v->at + 1) & VOICE_MASK;
+    }
+    if (v->settle > 0) v->settle -= n;
+    if (((target == 0 && v->linger <= 0) || leaving) && v->blend == 0) v->running = false;
+    return true;
+}
+
+static void process(eq_engine *e, const float *in_l, const float *in_r, float *out_l, float *out_r, int frames);
+
+// Keeps the original and the finished sound for the display to read.
+static void remember(eq_engine *e, float *const original[2], float *const finished[2], int frames) {
     uint64_t written = atomic_load_explicit(&e->frames, memory_order_relaxed);
+    for (int c = 0; c < 2; c++)
+        for (int k = 0; k < frames; k++) {
+            uint32_t h = (uint32_t)((written + (uint64_t)k) & HISTORY_MASK);
+            e->history[0][c][h] = original[c][k];
+            e->history[1][c][h] = finished[c][k];
+        }
+    atomic_store_explicit(&e->frames, written + (uint64_t)frames, memory_order_release);
+}
+
+void eq_process(eq_engine *e, const float *in_l, const float *in_r, float *out_l, float *out_r, int frames) {
+    voice_stage *v = atomic_load_explicit(&e->voice, memory_order_acquire);
+    double delay = 0;
+    for (int done = 0; done < frames; done += SCRATCH) {
+        int n = frames - done < SCRATCH ? frames - done : SCRATCH;
+        const float *l = in_l + done, *r = in_r + done;
+        // in and out may be the same place, so the original has to be set aside first.
+        for (int k = 0; k < n; k++) {
+            e->original[0][k] = isfinite(l[k]) ? l[k] : 0;
+            e->original[1][k] = isfinite(r[k]) ? r[k] : 0;
+        }
+        l = e->original[0]; r = e->original[1];
+        float *original[2] = { e->original[0], e->original[1] }, *finished[2] = { e->finished[0], e->finished[1] };
+        bool shown_only = v && v->running ? v->shown_only : atomic_load_explicit(&e->vocals_shown_only, memory_order_relaxed);
+        delay = 0;
+        if (v && !shown_only && run_voice(e, v, false, l, r, l, r, n)) {
+            l = v->out[0]; r = v->out[1];
+            original[0] = v->original[0]; original[1] = v->original[1];
+            if (v->blend > 0.5) delay = v->late / e->sample_rate;
+        }
+        process(e, l, r, out_l + done, out_r + done, n);
+        if (v && shown_only && run_voice(e, v, true, finished[0], finished[1], original[0], original[1], n))
+            for (int c = 0; c < 2; c++) { original[c] = v->original[c]; finished[c] = v->out[c]; }
+        remember(e, original, finished, n);
+    }
+    atomic_store_explicit(&e->vocals_delay, (float)delay, memory_order_relaxed);
+}
+
+// Everything after the vocals. Leaves a copy of the result in e->finished, at full level even while listening.
+static void process(eq_engine *e, const float *in_l, const float *in_r, float *out_l, float *out_r, int frames) {
     double wl[BLOCK], wr[BLOCK];
     double lowest = 1.0;
     bool heard = false;
@@ -284,7 +472,7 @@ void eq_process(eq_engine *e, const float *in_l, const float *in_r, float *out_l
 
         float dry_l[BLOCK], dry_r[BLOCK];
         for (int k = 0; k < n; k++) {
-            float l = isfinite(il[k]) ? il[k] : 0, r = isfinite(ir[k]) ? ir[k] : 0;
+            float l = il[k], r = ir[k];
             dry_l[k] = l; dry_r[k] = r;
             if (l != 0 || r != 0) heard = true;
             e->preamp += pre_step;
@@ -309,14 +497,12 @@ void eq_process(eq_engine *e, const float *in_l, const float *in_r, float *out_l
             e->delay[1][e->pos] = (float)r;
             if (++e->pos >= e->look) e->pos = 0;
 
-            uint32_t h = (uint32_t)(written++ & HISTORY_MASK);
-            e->history[0][0][h] = dry_l[k]; e->history[0][1][h] = dry_r[k];
-            e->history[1][0][h] = yl;       e->history[1][1][h] = yr;
+            e->finished[0][start + k] = yl;
+            e->finished[1][start + k] = yr;
             out_l[start + k] = (float)(yl * e->level);
             out_r[start + k] = (float)(yr * e->level);
         }
     }
-    atomic_store_explicit(&e->frames, written, memory_order_release);
     atomic_store_explicit(&e->auto_reduction, (float)e->auto_db, memory_order_relaxed);
     if (heard) atomic_store_explicit(&e->heard, true, memory_order_relaxed);
     float seen = atomic_load_explicit(&e->limiter_gain, memory_order_relaxed);

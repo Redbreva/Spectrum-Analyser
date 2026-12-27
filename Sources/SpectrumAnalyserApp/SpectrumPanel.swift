@@ -58,7 +58,7 @@ struct SpectrumPanel: View {
         func text(_ s: String, _ p: CGPoint, _ anchor: UnitPoint, _ colour: Color = Theme.inkThird) {
             c.draw(Text(s).font(Theme.label).foregroundStyle(colour), at: p, anchor: anchor)
         }
-        let left = plot.minX - 8 - (model.keys == .beside ? Metrics.keyLength : 0), foot = plot.maxY + 12 + (model.keys == .below ? Metrics.keyLength : 0)
+        let left = plot.minX - 8, foot = plot.maxY + 12 + (model.keys == .below ? Metrics.keyLength : 0)
         for side in 0..<2 {
             text(side == 0 ? "L" : "R", CGPoint(x: Metrics.meter(side, size, plot).midX, y: plot.maxY + 12), .center)
         }
@@ -107,7 +107,7 @@ struct SpectrumPanel: View {
 
     private var legend: some View {
         HStack(spacing: 14) {
-            key("Output") { RoundedRectangle(cornerRadius: 1.5)
+            key(outputTitle) { RoundedRectangle(cornerRadius: 1.5)
                     .fill(LinearGradient(gradient: model.barColours.gradient, startPoint: .leading, endPoint: .trailing))
                     .frame(width: 26, height: 8) }
             if model.showOriginal && model.isChangingSound {
@@ -115,6 +115,12 @@ struct SpectrumPanel: View {
             }
         }
         .allowsHitTesting(false)
+    }
+
+    /// With the vocals on the display only, the bars are no longer the sound you hear.
+    private var outputTitle: String {
+        guard model.vocalsShownOnly, model.vocals != 0 else { return "Output" }
+        return model.vocals > 0 ? "Vocals" : "Music"
     }
 
     private func key<S: View>(_ name: String, @ViewBuilder _ swatch: () -> S) -> some View {

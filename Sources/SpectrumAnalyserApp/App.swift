@@ -56,6 +56,10 @@ struct SpectrumAnalyserApp: App {
                     Button(model.isOn ? "Turn Off" : "Turn On") { model.isOn.toggle() }.keyboardShortcut("p", modifiers: [.command, .shift])
                     Button(model.bypass ? "Use Equaliser" : "Bypass Equaliser") { model.bypass.toggle() }.keyboardShortcut("b")
                     Button("Flat") { model.flatten() }.keyboardShortcut("0")
+                    Picker("Vocals", selection: $model.vocals) {
+                        Text("No Vocals").tag(-1.0); Text("Normal").tag(0.0); Text("Only Vocals").tag(1.0)
+                    }.disabled(!model.canSeparateVocals)
+                    Toggle("Vocals on Display Only", isOn: $model.vocalsShownOnly).disabled(!model.canSeparateVocals)
                     Divider()
                     ForEach(Preset.builtIn.dropFirst()) { p in Button(p.name) { model.apply(p) } }
                 }

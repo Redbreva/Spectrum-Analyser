@@ -25,7 +25,7 @@ void eq_destroy(eq_engine *e);
 /// Describe a filter. Call before eq_prepare, never while audio is running.
 void eq_define_filter(eq_engine *e, int index, double frequency, double q);
 
-/// Set the sample rate and clear all filter memory. Never call while audio is running.
+/// Set the sample rate and clear all memory of earlier sound. Never call while audio is running.
 void eq_prepare(eq_engine *e, double sample_rate);
 double eq_sample_rate(const eq_engine *e);
 
@@ -41,13 +41,28 @@ void eq_set_output_enabled(eq_engine *e, bool enabled);
 /// Which pair of output channels carries the sound (0-based). Set before starting.
 void eq_set_output_channels(eq_engine *e, int left, int right);
 
-/// The whole signal path: preamp, filters, peak limiter. in and out may be the same buffers.
+/// The whole signal path: vocals, preamp, filters, peak limiter. in and out may be the same buffers.
 void eq_process(eq_engine *e, const float *in_l, const float *in_r, float *out_l, float *out_r, int frames);
 
 /// The Core Audio callback; client is the eq_engine. Reads the last input buffer (the tap).
 OSStatus eq_io_proc(AudioObjectID device, const AudioTimeStamp *_Nonnull now, const AudioBufferList *_Nonnull input,
                     const AudioTimeStamp *_Nonnull input_time, AudioBufferList *_Nonnull output,
                     const AudioTimeStamp *_Nonnull output_time, void *_Nullable client);
+
+// Vocals: macOS's own voice isolation, ahead of everything else, or on the way to the display alone.
+
+/// -1 takes the voice out, 0 leaves the sound alone, 1 leaves only the voice; anything between is part way.
+/// At 0 the sound does not go through it at all, so there is no change and no delay.
+void eq_set_vocals(eq_engine *e, float amount);
+/// When true, eq_set_vocals changes only what the display reads. The sound carries on as if it were 0, with no
+/// delay, and the display follows a moment behind.
+void eq_set_vocals_shown_only(eq_engine *e, bool shown_only);
+/// Gets the voice isolation ready at the current sample rate. Until then eq_set_vocals has no effect. Takes a
+/// moment, so never call it on the audio thread; safe while audio is running, but not alongside eq_prepare,
+/// which puts it away again. False if macOS cannot provide it.
+bool eq_load_vocals(eq_engine *e);
+/// Delay the voice isolation is adding to the sound at this moment, in seconds. 0 when it is not in use.
+double eq_vocals_delay(const eq_engine *e);
 
 // What the display reads.
 typedef enum { EQ_HISTORY_INPUT = 0, EQ_HISTORY_OUTPUT = 1 } eq_history;

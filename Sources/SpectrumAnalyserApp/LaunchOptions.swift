@@ -12,8 +12,10 @@ import SpectrumCore
 ///   --quit-after <s>      quit after that many seconds
 ///   --source <bundle id>  listen to one app
 ///   --view <name>         start with bars, curve or waterfall
+///   --vocals <-1...1>     take the vocals out, or leave only them
+///   --vocals-shown-only    with --vocals, change the display and leave the sound alone
 ///   --full-screen         go to the full screen spectrum after a second, and leave it two seconds before quitting
-///   --boost <Hz>,<dB>     set one slider (repeatable); any of the last five leaves saved settings alone
+///   --boost <Hz>,<dB>     set one slider (repeatable); any of the last six leaves saved settings alone
 struct LaunchOptions {
     var snapshotFolder: String?
     var musicFile: String?
@@ -23,10 +25,12 @@ struct LaunchOptions {
     var source: String?
     var view: SpectrumView?
     var fullScreen = false
+    var vocals: Double?
+    var vocalsShownOnly = false
     var boosts: [(Double, Double)] = []
 
     var isSnapshot: Bool { snapshotFolder != nil }
-    var usesSavedSettings: Bool { !isSnapshot && logFile == nil && source == nil && view == nil && !fullScreen && boosts.isEmpty }
+    var usesSavedSettings: Bool { !isSnapshot && logFile == nil && source == nil && view == nil && !fullScreen && vocals == nil && boosts.isEmpty }
 
     init(_ arguments: [String]) {
         var i = 1
@@ -41,6 +45,8 @@ struct LaunchOptions {
             case "--source": source = next; i += 1
             case "--view": view = SpectrumView(rawValue: next); i += 1
             case "--full-screen": fullScreen = true
+            case "--vocals-shown-only": vocalsShownOnly = true
+            case "--vocals": vocals = Double(next); i += 1
             case "--boost":
                 let p = next.split(separator: ",").compactMap { Double($0) }
                 if p.count == 2 { boosts.append((p[0], p[1])) }
@@ -54,6 +60,8 @@ struct LaunchOptions {
     @MainActor func adjust(_ model: AppModel) {
         if let source { model.useSource(id: source) }
         if let view { model.view = view }
+        if vocals != nil { model.vocalsShownOnly = vocalsShownOnly }
+        if let vocals { model.vocals = min(max(vocals, -1), 1) }
         guard !boosts.isEmpty else { return }
         model.autoLevel = false
         for (f, db) in boosts {
@@ -77,7 +85,7 @@ struct LaunchOptions {
         let line: [String: Any] = [
             "t": Double(tick) * 0.05, "status": "\(model.status)", "source": model.sourceTitle, "device": model.deviceName,
             "rate": model.sampleRate, "frames": eq_frames(model.engine), "heard": eq_heard_sound(model.engine),
-            "auto": Double(eq_auto_reduction(model.engine)), "load": Double(eq_load(model.engine)), "needsPermission": model.needsPermission,
+            "auto": Double(eq_auto_reduction(model.engine)), "load": Double(eq_load(model.engine)), "vocalsDelay": eq_vocals_delay(model.engine), "needsPermission": model.needsPermission,
             "in": levels(EQ_HISTORY_INPUT), "out": levels(EQ_HISTORY_OUTPUT),
             "playing": model.apps.filter(\.isPlaying).map(\.id),
         ]
