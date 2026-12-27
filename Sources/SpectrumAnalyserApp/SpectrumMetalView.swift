@@ -257,7 +257,7 @@ final class SpectrumRenderer {
         vertices.removeAll(keepingCapacity: true)
         curves.removeAll(keepingCapacity: true)
         let bare = model.fullScreen.isOn
-        let p = Metrics.plot(size, bare: bare)
+        let p = Metrics.plot(size, bare: bare, keys: model.keys)
         let peaks = model.showPeaks && !bare
         let span = CGFloat((bare ? live.fullScreenTop : LiveDisplay.topDB) - LiveDisplay.bottomDB)
         func y(_ db: Float) -> CGFloat { p.maxY - p.height * min(max(CGFloat(db - LiveDisplay.bottomDB) / span, 0), 1) }
@@ -270,7 +270,7 @@ final class SpectrumRenderer {
 
         // The level meters share the spectrum's scale.
         for side in 0..<2 where live.meters.level.count == 2 && !bare {
-            let m = Metrics.meter(side, size)
+            let m = Metrics.meter(side, size, p)
             quad(m.minX, m.minY, m.maxX, m.maxY, track)
             quad(m.minX, y(live.meters.level[side]), m.maxX, m.maxY, blue, kind: 1, base: m.maxY, full: m.height)
             let top = live.meters.peak[side]

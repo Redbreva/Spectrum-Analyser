@@ -39,6 +39,7 @@ struct SavedSettings: Codable {
     var showOriginal = true
     var showPeaks = true
     var showTrail = true
+    var showNotes = false
     var barColours = BarColours.blue
     var waterfallDirection = WaterfallDirection.leftToRight
     var presets: [Preset] = []
@@ -55,7 +56,7 @@ extension SavedSettings {
         }
         read(.isOn, &isOn); read(.layout, &layout); read(.gains, &gains); read(.level, &level)
         read(.autoLevel, &autoLevel); read(.bypass, &bypass); read(.view, &view); read(.perOctave, &perOctave)
-        read(.fall, &fall); read(.showOriginal, &showOriginal); read(.showPeaks, &showPeaks); read(.showTrail, &showTrail); read(.barColours, &barColours)
+        read(.fall, &fall); read(.showOriginal, &showOriginal); read(.showPeaks, &showPeaks); read(.showTrail, &showTrail); read(.showNotes, &showNotes); read(.barColours, &barColours)
         read(.waterfallDirection, &waterfallDirection); read(.presets, &presets)
         sourceID = try? c.decodeIfPresent(String.self, forKey: .sourceID)
         sourceName = try? c.decodeIfPresent(String.self, forKey: .sourceName)
@@ -118,6 +119,9 @@ final class AppModel {
     var showPeaks = true { didSet { save() } }
     /// On the curve, the last few seconds drifting away behind it.
     var showTrail = true { didSet { save() } }
+    /// Piano keys along the frequency axis, and the notes marked across the picture.
+    var showNotes = false { didSet { save() } }
+    var keys: Metrics.Keys { !showNotes ? .none : view == .waterfall && waterfallDirection == .leftToRight ? .beside : .below }
     var barColours = BarColours.blue { didSet { save() } }
     var waterfallDirection = WaterfallDirection.leftToRight { didSet { save() } }
 
@@ -153,7 +157,7 @@ final class AppModel {
             isOn = s.isOn; sourceID = s.sourceID; sourceName = s.sourceName
             layout = s.layout; gains = s.gains; level = s.level; autoLevel = s.autoLevel; bypass = s.bypass
             view = s.view; perOctave = s.perOctave; fall = s.fall; showOriginal = s.showOriginal; showPeaks = s.showPeaks; barColours = s.barColours
-            waterfallDirection = s.waterfallDirection; showTrail = s.showTrail
+            waterfallDirection = s.waterfallDirection; showTrail = s.showTrail; showNotes = s.showNotes
             userPresets = s.presets
         }
         options.adjust(self)
@@ -434,7 +438,7 @@ final class AppModel {
         guard options.usesSavedSettings else { return }
         let s = SavedSettings(isOn: isOn, sourceID: sourceID, sourceName: sourceName, layout: layout, gains: gains,
                               level: level, autoLevel: autoLevel, bypass: bypass, view: view, perOctave: perOctave,
-                              fall: fall, showOriginal: showOriginal, showPeaks: showPeaks, showTrail: showTrail, barColours: barColours,
+                              fall: fall, showOriginal: showOriginal, showPeaks: showPeaks, showTrail: showTrail, showNotes: showNotes, barColours: barColours,
                               waterfallDirection: waterfallDirection, presets: userPresets)
         if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: Self.settingsKey) }
     }

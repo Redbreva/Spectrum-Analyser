@@ -29,6 +29,14 @@ public final class SpectrumAnalyser {
                          high: Array(edges.dropFirst()))
         }
 
+        /// One band to a note, each reaching halfway to its neighbours. The two at the ends stop with the axis.
+        public static let notes: Bands = {
+            let n = Tuning.onAxis.map(Double.init)
+            return Bands(low: n.map { max(FrequencyAxis.low, Tuning.frequency($0 - 0.5)) },
+                         centre: n.map(Tuning.frequency),
+                         high: n.map { min(FrequencyAxis.high, Tuning.frequency($0 + 0.5)) })
+        }()
+
         /// Closely spaced, overlapping bands, for a smooth line.
         public static func curve(points: Int, width: Double = 1.0 / 12) -> Bands {
             let c = FrequencyAxis.points(points)

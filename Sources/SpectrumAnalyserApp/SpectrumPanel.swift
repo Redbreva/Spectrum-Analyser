@@ -11,12 +11,13 @@ struct SpectrumPanel: View {
     var body: some View {
         let full = model.fullScreen, corner: CGFloat = full.isOn ? 0 : 10
         GeometryReader { g in
-            let plot = Metrics.plot(g.size, bare: full.isOn)
+            let plot = Metrics.plot(g.size, bare: full.isOn, keys: model.keys)
             ZStack(alignment: .topLeading) {
                 if model.view != .waterfall && !full.isOn { Canvas { c, _ in grid(&c, plot) } }
                 if let still { Image(decorative: still, scale: 2).resizable() }
                 else if let renderer { SpectrumMetalView(renderer: renderer) }
                 else { Text("This Mac’s graphics could not be started.").foregroundStyle(Theme.ink).position(x: plot.midX, y: plot.midY) }
+                if model.showNotes { NoteOverlay(plot: plot, keys: model.keys) }
                 if !full.isOn { Canvas { c, size in scales(&c, plot, size) }.allowsHitTesting(false) }
                 if model.view != .waterfall && !full.isOn { legend.padding(.top, Metrics.top + 8).frame(width: plot.maxX - 10, alignment: .trailing) }
                 if model.view == .waterfall && !full.isOn { waterfallKey(plot) }
@@ -57,30 +58,31 @@ struct SpectrumPanel: View {
         func text(_ s: String, _ p: CGPoint, _ anchor: UnitPoint, _ colour: Color = Theme.inkThird) {
             c.draw(Text(s).font(Theme.label).foregroundStyle(colour), at: p, anchor: anchor)
         }
+        let left = plot.minX - 8 - (model.keys == .beside ? Metrics.keyLength : 0), foot = plot.maxY + 12 + (model.keys == .below ? Metrics.keyLength : 0)
         for side in 0..<2 {
-            text(side == 0 ? "L" : "R", CGPoint(x: Metrics.meter(side, size).midX, y: plot.maxY + 12), .center)
+            text(side == 0 ? "L" : "R", CGPoint(x: Metrics.meter(side, size, plot).midX, y: plot.maxY + 12), .center)
         }
         if model.view == .waterfall {
             let times = stride(from: 0.0, through: 10, by: 2)
             func ago(_ s: Double) -> String { s == 0 ? "now" : "\(Int(s)) s ago" }
             if sideways {
-                for s in times { text(ago(s), CGPoint(x: plot.maxX - plot.width * s / SpectrumRenderer.shownSeconds, y: plot.maxY + 12), s == 0 ? .trailing : .center) }
+                for s in times { text(ago(s), CGPoint(x: plot.maxX - plot.width * s / SpectrumRenderer.shownSeconds, y: foot), s == 0 ? .trailing : .center) }
                 for f in BandLayout.ten.frequencies {
-                    text(shortFrequency(f), CGPoint(x: plot.minX - 8, y: plot.maxY - plot.height * FrequencyAxis.position(f)), .trailing)
+                    text(shortFrequency(f), CGPoint(x: left, y: plot.maxY - plot.height * FrequencyAxis.position(f)), .trailing)
                 }
-                text("Hz", CGPoint(x: plot.minX - 8, y: plot.maxY + 12), .trailing)
+                text("Hz", CGPoint(x: left, y: foot), .trailing)
                 return
             }
-            for s in times { text(s == 0 ? "now" : "\(Int(s)) s", CGPoint(x: plot.minX - 8, y: plot.minY + (s == 0 ? 5 : plot.height * s / SpectrumRenderer.shownSeconds)), .trailing) }
+            for s in times { text(s == 0 ? "now" : "\(Int(s)) s", CGPoint(x: left, y: plot.minY + (s == 0 ? 5 : plot.height * s / SpectrumRenderer.shownSeconds)), .trailing) }
         } else {
             for db in stride(from: 0, through: -80, by: -10) {
-                text(db == 0 ? "0 dB" : "\(db)".replacingOccurrences(of: "-", with: "−"), CGPoint(x: plot.minX - 8, y: y(Double(db), plot)), .trailing)
+                text(db == 0 ? "0 dB" : "\(db)".replacingOccurrences(of: "-", with: "−"), CGPoint(x: left, y: y(Double(db), plot)), .trailing)
             }
         }
         for f in BandLayout.ten.frequencies {
-            text(shortFrequency(f), CGPoint(x: plot.minX + plot.width * FrequencyAxis.position(f), y: plot.maxY + 12), .center)
+            text(shortFrequency(f), CGPoint(x: plot.minX + plot.width * FrequencyAxis.position(f), y: foot), .center)
         }
-        text("Hz", CGPoint(x: plot.minX - 8, y: plot.maxY + 12), .trailing)
+        text("Hz", CGPoint(x: left, y: foot), .trailing)
     }
 
     /// The waterfall is on show with time running left to right, so frequency runs up the side.

@@ -382,6 +382,25 @@ final class AnalyserTests: XCTestCase {
         XCTAssertEqual(SpectrumAnalyser.Bands.perOctave(12).count, 124)
     }
 
+    func testNotesAreAtConcertPitch() {
+        XCTAssertEqual(Tuning.frequency(69), 440)
+        XCTAssertEqual(Tuning.frequency(60), 261.626, accuracy: 0.001)
+        XCTAssertEqual(Tuning.frequency(21), 27.5, accuracy: 1e-9)
+        XCTAssertEqual(Tuning.note(at: 880), 81, accuracy: 1e-9)
+        let b = SpectrumAnalyser.Bands.notes
+        XCTAssertEqual(b.low.first!, FrequencyAxis.low, accuracy: 1e-9)
+        XCTAssertEqual(b.high.last!, FrequencyAxis.high, accuracy: 1e-6)
+        for i in 1..<b.count { XCTAssertEqual(b.low[i], b.high[i - 1], accuracy: 1e-6) }
+    }
+
+    func testEachNoteReadsHighestInItsOwnBand() {
+        let bands = SpectrumAnalyser.Bands.notes
+        for n in 28...108 {              // from E1; below that the notes are too close together for the bass readings
+            let f = Tuning.frequency(Double(n)), out = levels(bands) { Float(sin(2 * .pi * f * Double($0) / 48000)) }
+            XCTAssertEqual(Tuning.onAxis.lowerBound + out.indices.max { out[$0] < out[$1] }!, n)
+        }
+    }
+
     /// White noise rises 3 dB per octave in equal-ratio bands, with no jump where the FFTs hand over.
     func testNoiseIsSmoothAcrossHandovers() {
         for a in [SpectrumAnalyser(), .forWaterfall()] {

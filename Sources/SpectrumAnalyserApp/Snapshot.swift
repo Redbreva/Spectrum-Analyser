@@ -26,6 +26,14 @@ enum Snapshot {
             ("flat", .bars, .ten, "Flat", 6, CGSize(width: 1240, height: 780)),
             ("fullscreen", .bars, .ten, "Loudness", 12, CGSize(width: 1470, height: 920)),
             ("fullscreen-bar", .bars, .ten, "Loudness", 12, CGSize(width: 1470, height: 920)),
+            ("bars-notes", .bars, .ten, "Flat", 12, CGSize(width: 1240, height: 780)),
+            ("curve-notes", .curve, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
+            ("waterfall-notes", .waterfall, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
+            ("waterfall-down-notes", .waterfall, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
+            ("smallest-notes", .bars, .ten, "Flat", 3, CGSize(width: 900, height: 600)),
+            ("fullscreen-notes", .bars, .ten, "Flat", 12, CGSize(width: 1470, height: 920)),
+            ("fullscreen-curve-notes", .curve, .ten, "Flat", 3, CGSize(width: 1470, height: 920)),
+            ("fullscreen-waterfall-notes", .waterfall, .ten, "Flat", 3, CGSize(width: 1470, height: 920)),
         ]
         for (name, view, layout, preset, detail, size) in shots {
             let model = AppModel(options: options)
@@ -34,8 +42,9 @@ enum Snapshot {
             model.view = view
             model.perOctave = detail
             if name == "smallest" { model.barColours = .traffic }
+            model.showNotes = name.hasSuffix("notes")
             let isFull = name.hasPrefix("fullscreen")
-            if view == .waterfall { model.barColours = .fire; model.waterfallDirection = name.hasSuffix("down") ? .downwards : .leftToRight }
+            if view == .waterfall { model.barColours = .fire; model.waterfallDirection = name.contains("down") ? .downwards : .leftToRight }
             if view == .curve { model.barColours = .aurora; model.showTrail = name != "curve-plain" }
             if isFull { if view == .bars { model.barColours = .traffic }; model.fullScreen.pretend(controls: name.hasSuffix("bar")) }
             model.pretendToRun()

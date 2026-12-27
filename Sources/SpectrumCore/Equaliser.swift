@@ -217,6 +217,20 @@ public enum FrequencyAxis {
     }
 }
 
+/// Equal temperament at concert pitch: A4 is 440 Hz and every semitone is the same step. Notes are
+/// numbered as in MIDI, so middle C (C4) is 60 and A4 is 69.
+public enum Tuning {
+    public static let piano = 21...108                       // A0 to C8
+    /// Every note with any part of its range on the frequency axis.
+    public static let onAxis = Int(note(at: FrequencyAxis.low).rounded())...Int(note(at: FrequencyAxis.high).rounded())
+
+    public static func frequency(_ note: Double) -> Double { 440 * pow(2, (note - 69) / 12) }
+    public static func note(at frequency: Double) -> Double { 69 + 12 * log2(frequency / 440) }
+    /// 0 for C up to 11 for B.
+    public static func step(_ note: Int) -> Int { ((note % 12) + 12) % 12 }
+    public static func isBlackKey(_ note: Int) -> Bool { [1, 3, 6, 8, 10].contains(step(note)) }
+}
+
 public struct Preset: Codable, Identifiable, Hashable, Sendable {
     public var name: String
     public var layout: BandLayout

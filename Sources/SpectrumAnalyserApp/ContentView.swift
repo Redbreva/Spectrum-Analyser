@@ -96,9 +96,13 @@ struct ContentView: View {
 
             if model.view == .bars {
                 Picker("Detail", selection: $model.perOctave) {
-                    Text("10 bars").tag(1); Text("31 bars").tag(3); Text("62 bars").tag(6); Text("124 bars").tag(12)
+                    Text("10 bars").tag(1); Text("31 bars").tag(3); Text("62 bars").tag(6); Text(model.showNotes ? "1 per note" : "124 bars").tag(12)
                 }.fixedSize().labelsHidden().help("How finely the spectrum is divided")
             }
+            Toggle(isOn: $model.showNotes) { Image(systemName: "pianokeys") }
+                .toggleStyle(.button)
+                .help(model.showNotes ? "Hide the notes (⇧⌘N)" : "Show where the notes are, with A4 at 440 Hz (⇧⌘N)")
+                .accessibilityLabel("Show notes")
             Menu {
                 BarColoursPicker(model: model)
             } label: { Image(nsImage: model.barColours.swatch) }

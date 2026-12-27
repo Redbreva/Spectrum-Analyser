@@ -51,6 +51,7 @@ final class LiveDisplay {
     private static let curveBands = SpectrumAnalyser.Bands.curve(points: 481)      // odd, so that every other one reaches both ends
     private static let waterfallBands = SpectrumAnalyser.Bands.curve(points: waterfallColumns, width: 1.0 / 24)
     private var perOctave = 3
+    private var byNote = false
     private var lastView: SpectrumView?
     private var values: [Float] = []
     private var row: [Float] = []
@@ -67,12 +68,15 @@ final class LiveDisplay {
         let engine = model.engine
         output.fall = model.fall.perSecond
         original.fall = model.fall.perSecond
+        // With the notes showing, the finest bars line up with them, one each.
+        let notes = model.showNotes && model.perOctave == 12
         if model.view == .curve { if lastView != .curve { bands = Self.curveBands } }
         else {
-            if model.perOctave != perOctave || model.view != lastView { bands = .perOctave(model.perOctave) }
+            if model.perOctave != perOctave || notes != byNote || model.view != lastView { bands = notes ? .notes : .perOctave(model.perOctave) }
         }
 
         perOctave = model.perOctave
+        byNote = notes
         lastView = model.view
 
         // When nothing is connected, let everything fall gently to rest.
@@ -172,13 +176,20 @@ enum Metrics {
     static let left: CGFloat = 52, right: CGFloat = 92, top: CGFloat = 14, bottom: CGFloat = 24
     static let meterWidth: CGFloat = 14, meterGap: CGFloat = 5
 
-    static func plot(_ size: CGSize) -> CGRect {
-        CGRect(x: left, y: top, width: max(10, size.width - left - right), height: max(10, size.height - top - bottom))
-    }
+    /// Where the piano keys go when the notes are showing: along the frequency axis, just outside the picture.
+    enum Keys { case none, below, beside }
+    static let keyLength: CGFloat = 24
+
     /// Full screen has no scales or meters, so the picture runs to every edge.
-    static func plot(_ size: CGSize, bare: Bool) -> CGRect { bare ? CGRect(origin: .zero, size: size) : plot(size) }
-    static func meter(_ side: Int, _ size: CGSize) -> CGRect {
-        let p = plot(size)
+    static func plot(_ size: CGSize, bare: Bool = false, keys: Keys = .none) -> CGRect {
+        var p = bare ? CGRect(origin: .zero, size: size)
+            : CGRect(x: left, y: top, width: max(10, size.width - left - right), height: max(10, size.height - top - bottom))
+        if keys == .below { p.size.height = max(10, p.height - keyLength) }
+        if keys == .beside { p.origin.x += keyLength; p.size.width = max(10, p.width - keyLength) }
+        return p
+    }
+    /// The level meters share the plot's scale, so they are the same height.
+    static func meter(_ side: Int, _ size: CGSize, _ p: CGRect) -> CGRect {
         let x = size.width - right / 2 - meterWidth - meterGap / 2 + CGFloat(side) * (meterWidth + meterGap)
         return CGRect(x: x, y: p.minY, width: meterWidth, height: p.height)
     }

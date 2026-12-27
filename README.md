@@ -35,6 +35,7 @@ install, and no third-party code.
 | Compare with the original | The **Equaliser** switch, or ⌘B |
 | Change the view | ⌘1 Bars, ⌘2 Curve, ⌘3 Waterfall |
 | Fill the screen with just the spectrum | The arrows button at the right of the top bar, or ⇧⌘F; the same again, or Esc, to go back |
+| Show where the notes are | The piano button in the top bar, or ⇧⌘N |
 | Read a frequency, note and level | Point at the spectrum |
 | Leave the Mac's sound alone | The power button, or ⇧⌘P |
 
@@ -59,10 +60,17 @@ actually does to the sound.
 - **Peak hold**: the short lines left above the bars and meters at recent peaks, and the faint line above the
   curve when neither the trail nor the original is showing. Turn them off with **Show Peak Hold**, under the
   sliders button in the top bar. Full screen never shows them.
-- **Full screen spectrum** shows the bars, curve or waterfall and nothing else, right to the edges.
+- **Full screen spectrum** shows the bars, curve or waterfall and nothing else, right to the edges (with the
+  piano keys along one side if the notes are switched on).
   Bars and curve are stretched so that the loudest come close to the top. The equaliser carries on working.
-  Move the mouse to bring back the top bar; it hides again after a few seconds. The Mac stays
-  awake and the screen saver stays off until you leave full screen, even when the music is paused.
+  Move the mouse to bring back the top bar; it hides again after a few seconds. The Mac stays awake
+  and the screen saver stays off until you leave full screen, even when the music is paused.
+- **Notes**: the piano button in the top bar (or ⇧⌘N) puts a piano keyboard along the frequency scale of any
+  view, in full screen too, tuned to equal temperament with A4 at 440 Hz. The octaves are numbered so that
+  middle C is C4, and the A4 key is orange. Pale stripes mark the white keys where there is room, and a line
+  marks the start of each octave. Keys beyond the 88 of a real piano are dim. With the finest bars, each bar
+  is then exactly one note. It shows the pitches in the sound, not which keys were pressed: most instruments
+  add overtones higher up, and the lowest notes are so close together that they spread over several bars.
 - **Auto Level** listens to the result and turns it down only if your settings would push it over full
   scale, and only as far as needed. Boost a band the music hardly uses and nothing else gets quieter.
   It shows how much it is taking off, and eases back slowly when it is no longer needed. With it off, a
@@ -81,6 +89,8 @@ actually does to the sound.
 ![Curve view with 31 bands](docs/curve.png)
 
 ![Waterfall view](docs/waterfall.png)
+
+![The waterfall full screen with the notes showing](docs/notes.png)
 
 ## Good to know
 
