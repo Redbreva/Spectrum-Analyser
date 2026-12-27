@@ -8,8 +8,8 @@ cd "$(dirname "$0")"
 BUILD_DIR="${SPECTRUM_BUILD_DIR:-$HOME/Developer/Builds/Spectrum-Analyser}"
 APP_NAME="Spectrum Analyser.app"
 BUNDLE_ID="uk.co.redbreva.spectrum-analyser"
-VERSION="0.4"
-BUILD_NUM="4"
+VERSION="0.5"
+BUILD_NUM="5"
 mkdir -p "$BUILD_DIR"
 
 BUILD_FLAGS=(--scratch-path "$BUILD_DIR/.build")

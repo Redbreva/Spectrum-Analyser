@@ -104,7 +104,8 @@ actually does to the sound.
 
 ## Good to know
 
-- The sound is delayed by about 23 ms at 48 kHz, which is too little to notice with video.
+- The sound is delayed by about 23 ms at 48 kHz, which is too little to notice with video. It is more while
+  **Vocals** is changing the sound.
 - It follows the output chosen in System Settings › Sound, including when you plug in headphones.
   Multi-Output and Aggregate devices are not supported.
 - Some apps may protect their sound from being shared; those would show as silence.
@@ -126,7 +127,7 @@ Everything is built in `~/Developer/Builds/Spectrum-Analyser`, never in this fol
 
 | Folder | What is in it |
 |---|---|
-| `Sources/CAudioEngine` | The real-time sound path, in C: filters, limiter, Core Audio callback |
+| `Sources/CAudioEngine` | The real-time sound path, in C: vocals, filters, limiter, Core Audio callback |
 | `Sources/SpectrumCore` | Equaliser maths, presets and frequency analysis |
 | `Sources/SpectrumAnalyserApp` | The connection to other apps' sound, the window, and the Metal drawing |
 | `Tests` | Checks that what comes out matches what is drawn |
