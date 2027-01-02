@@ -13,6 +13,7 @@ final class LiveDisplay {
     private(set) var output = Ballistics(fall: 40)
     private(set) var original = Ballistics(fall: 40)
     private(set) var meters = Ballistics(fall: 26)
+    private(set) var vu = MeterLevels()
     private(set) var bands = SpectrumAnalyser.Bands.perOctave(3)
     /// The level that gets the top bar colour: about that of the loudest bar lately. One bar holds
     /// only its own slice of the sound, far below the level meters, and the finer the bars the smaller
@@ -80,11 +81,13 @@ final class LiveDisplay {
         lastView = model.view
 
         // When nothing is connected, let everything fall gently to rest.
-        let live = isLive
-        if live { analyser.capture(engine, EQ_HISTORY_OUTPUT) }
-        measure(bands, live)
-        output.update(values, dt: dt)
-        loudestOutput.follow(output.level, dt)
+        let live = isLive, needsSpectrum = model.view != .meters
+        if needsSpectrum {
+            if live { analyser.capture(engine, EQ_HISTORY_OUTPUT) }
+            measure(bands, live)
+            output.update(values, dt: dt)
+            loudestOutput.follow(output.level, dt)
+        }
 
         if model.view == .curve && model.showTrail {
             trailClock += dt * Self.trailStepsPerSecond
@@ -109,7 +112,7 @@ final class LiveDisplay {
             while rowClock >= 1 { newRows.append(bytes); rowClock -= 1 }
         }
 
-        if showsOriginal && model.view != .waterfall {
+        if showsOriginal && needsSpectrum && model.view != .waterfall {
             if live { analyser.capture(engine, EQ_HISTORY_INPUT) }
             measure(bands, live)
             original.update(values, dt: dt)
@@ -121,15 +124,23 @@ final class LiveDisplay {
         let n = Int(min(frames &- lastFrames, 8192))
         lastFrames = frames
         var peaks = [SpectrumAnalyser.floorDB, SpectrumAnalyser.floorDB]
+        var heard: (average: [Double], peak: [Float])?
         if live && n > 0 {
             eq_read_history(engine, EQ_HISTORY_OUTPUT, &left, &right, Int32(n))
             var l: Float = 1e-6, r: Float = 1e-6
-            for i in 0..<n { l = max(l, abs(left[i])); r = max(r, abs(right[i])) }
+            var sum = SIMD2<Double>.zero
+            for i in 0..<n {
+                let a = abs(left[i]), b = abs(right[i])
+                l = max(l, a); r = max(r, b)
+                sum += [Double(a), Double(b)]
+            }
+            heard = ([sum.x / Double(n), sum.y / Double(n)], [l, r])
             peaks = [20 * log10(l), 20 * log10(r)]
         } else if live, let now = meters.level.first {
             peaks = [now, meters.level[1]]                 // no new sound yet this frame: hold still
         }
         meters.update(peaks, dt: dt)
+        vu.update(heard, isLive: live, zero: model.meterZero, dt: dt)
     }
 
     private func measure(_ b: SpectrumAnalyser.Bands, _ live: Bool) {

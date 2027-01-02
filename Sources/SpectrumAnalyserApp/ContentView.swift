@@ -13,6 +13,15 @@ struct BarColoursPicker: View {
     }
 }
 
+struct MeterFacePicker: View {
+    @Bindable var model: AppModel
+    var body: some View {
+        Picker("Meter Colours", selection: $model.meterFace) {
+            ForEach(MeterFace.allCases, id: \.self) { f in Label { Text(f.title) } icon: { Image(nsImage: f.swatch) }.tag(f) }
+        }.pickerStyle(.inline).labelsHidden()
+    }
+}
+
 struct WaterfallDirectionPicker: View {
     @Bindable var model: AppModel
     var body: some View {
@@ -40,7 +49,7 @@ struct ContentView: View {
             }
         }
         .padding(full.isOn ? EdgeInsets() : EdgeInsets(top: 8, leading: 14, bottom: 14, trailing: 14))
-        .frame(minWidth: 900, minHeight: 600)
+        .frame(minWidth: 960, minHeight: 600)
         .overlay(alignment: .top) {
             if full.isOn && full.showsControls {
                 soundBar.padding(.horizontal, 14).frame(height: FullScreenSpectrum.barHeight)
@@ -99,34 +108,40 @@ struct ContentView: View {
                     Text("10 bars").tag(1); Text("31 bars").tag(3); Text("62 bars").tag(6); Text(model.showNotes ? "1 per note" : "124 bars").tag(12)
                 }.fixedSize().labelsHidden().help("How finely the spectrum is divided")
             }
-            Toggle(isOn: $model.showNotes) { Image(systemName: "pianokeys") }
-                .toggleStyle(.button)
-                .help(model.showNotes ? "Hide the notes (⇧⌘N)" : "Show where the notes are, with A4 at 440 Hz (⇧⌘N)")
-                .accessibilityLabel("Show notes")
+            let isMeters = model.view == .meters, colours = isMeters ? model.meterFace.title : model.barColours.title
+            if !isMeters {
+                Toggle(isOn: $model.showNotes) { Image(systemName: "pianokeys") }
+                    .toggleStyle(.button)
+                    .help(model.showNotes ? "Hide the notes (⇧⌘N)" : "Show where the notes are, with A4 at 440 Hz (⇧⌘N)")
+                    .accessibilityLabel("Show notes")
+            }
             Menu {
-                BarColoursPicker(model: model)
-            } label: { Image(nsImage: model.barColours.swatch) }
+                if isMeters { MeterFacePicker(model: model) } else { BarColoursPicker(model: model) }
+            } label: { Image(nsImage: isMeters ? model.meterFace.swatch : model.barColours.swatch) }
             .fixedSize().menuIndicator(.hidden)
-            .help("Colours: \(model.barColours.title)")
+            .help("Colours: \(colours)")
             .accessibilityLabel("Colours")
-            .accessibilityValue(model.barColours.title)
+            .accessibilityValue(colours)
             Menu {
                 if model.view == .waterfall {
                     Section("Time Runs") { WaterfallDirectionPicker(model: model) }
+                } else if isMeters {
+                    Picker("0 VU Is", selection: $model.meterZero) { ForEach(MeterZero.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.inline)
                 } else {
                     Picker("Fall", selection: $model.fall) { ForEach(FallSpeed.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.inline)
                     Toggle("Show Original", isOn: $model.showOriginal)
                 }
                 if model.view == .curve { Toggle("Show Trail", isOn: $model.showTrail) }
-                Toggle("Show Peak Hold", isOn: $model.showPeaks).disabled(model.fullScreen.isOn)
+                Toggle("Show Peak Hold", isOn: $model.showPeaks).disabled(model.fullScreen.isOn && !isMeters)
             } label: { Image(systemName: "slider.horizontal.3") }
             .fixedSize().menuIndicator(.hidden)
             .help(model.view == .waterfall ? "Which way time runs, and whether to show peak hold lines on the meters"
+                  : isMeters ? "Which level reads 0 VU, and whether to show the second needle at the highest level lately"
                   : model.view == .curve ? "How fast the curve falls, and whether to show the original sound, the trail and peak hold lines"
                   : "How fast the bars fall, and whether to show the original sound and peak hold lines")
             .accessibilityLabel("Display options")
             Picker("View", selection: $model.view) {
-                ForEach(SpectrumView.allCases, id: \.self) { Text($0.title).tag($0) }
+                ForEach(SpectrumView.allCases, id: \.self) { Text($0.shortTitle).tag($0) }
             }.pickerStyle(.segmented).labelsHidden().fixedSize()
             Button { model.fullScreen.toggle() } label: {
                 Image(systemName: model.fullScreen.isOn ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")

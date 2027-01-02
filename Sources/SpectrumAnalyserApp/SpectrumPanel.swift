@@ -12,16 +12,19 @@ struct SpectrumPanel: View {
         let full = model.fullScreen, corner: CGFloat = full.isOn ? 0 : 10
         GeometryReader { g in
             let plot = Metrics.plot(g.size, bare: full.isOn, keys: model.keys)
+            let isMeters = model.view == .meters, hasScales = !full.isOn && !isMeters
             ZStack(alignment: .topLeading) {
-                if model.view != .waterfall && !full.isOn { Canvas { c, _ in grid(&c, plot) } }
+                if isMeters { MeterFaces(face: model.meterFace, bare: full.isOn).equatable() }
+                if model.view != .waterfall && hasScales { Canvas { c, _ in grid(&c, plot) } }
                 if let still { Image(decorative: still, scale: 2).resizable() }
                 else if let renderer { SpectrumMetalView(renderer: renderer) }
                 else { Text("This Mac’s graphics could not be started.").foregroundStyle(Theme.ink).position(x: plot.midX, y: plot.midY) }
-                if model.showNotes { NoteOverlay(plot: plot, keys: model.keys) }
-                if !full.isOn { Canvas { c, size in scales(&c, plot, size) }.allowsHitTesting(false) }
-                if model.view != .waterfall && !full.isOn { legend.padding(.top, Metrics.top + 8).frame(width: plot.maxX - 10, alignment: .trailing) }
+                if isMeters { MeterFronts(model: model, live: renderer?.live, bare: full.isOn) }
+                if model.keys != .none { NoteOverlay(plot: plot, keys: model.keys) }
+                if hasScales { Canvas { c, size in scales(&c, plot, size) }.allowsHitTesting(false) }
+                if model.view != .waterfall && hasScales { legend.padding(.top, Metrics.top + 8).frame(width: plot.maxX - 10, alignment: .trailing) }
                 if model.view == .waterfall && !full.isOn { waterfallKey(plot) }
-                message.frame(width: plot.width, height: plot.height).offset(x: plot.minX, y: plot.minY)
+                message.frame(width: isMeters ? g.size.width : plot.width, height: plot.height).offset(x: isMeters ? 0 : plot.minX, y: plot.minY)
                 Color.clear.contentShape(Rectangle())
                     .frame(width: plot.width, height: plot.height)
                     .onContinuousHover(coordinateSpace: .named("spectrum")) { phase in
@@ -29,14 +32,14 @@ struct SpectrumPanel: View {
                     }
                     .offset(x: plot.minX, y: plot.minY)
                     .allowsHitTesting(!showsButton)
-                if let p = pointer, !full.isOn { readout(p, plot) }
+                if let p = pointer, hasScales { readout(p, plot) }
             }
             .coordinateSpace(name: "spectrum")
         }
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: corner))
         .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(full.isOn ? .clear : Theme.edge))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Spectrum")
+        .accessibilityLabel(model.view == .meters ? "VU meters" : "Spectrum")
     }
 
     private func y(_ db: Double, _ plot: CGRect) -> CGFloat {

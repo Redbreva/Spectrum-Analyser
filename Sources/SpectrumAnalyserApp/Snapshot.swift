@@ -16,23 +16,30 @@ enum Snapshot {
             ("bars", .bars, .ten, "Loudness", 3, CGSize(width: 1240, height: 780)),
             ("curve", .curve, .thirtyOne, "Vocal Clarity", 3, CGSize(width: 1240, height: 780)),
             ("curve-flat", .curve, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
-            ("curve-plain", .curve, .ten, "Flat", 3, CGSize(width: 900, height: 600)),
+            ("curve-plain", .curve, .ten, "Flat", 3, CGSize(width: 960, height: 600)),
             ("fullscreen-curve", .curve, .ten, "Flat", 3, CGSize(width: 1470, height: 920)),
             ("waterfall", .waterfall, .ten, "Bass Boost", 3, CGSize(width: 1240, height: 780)),
             ("waterfall-down", .waterfall, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
-            ("waterfall-smallest", .waterfall, .ten, "Flat", 3, CGSize(width: 900, height: 600)),
+            ("waterfall-smallest", .waterfall, .ten, "Flat", 3, CGSize(width: 960, height: 600)),
             ("fullscreen-waterfall", .waterfall, .ten, "Flat", 3, CGSize(width: 1470, height: 920)),
-            ("smallest", .bars, .thirtyOne, "Rock", 12, CGSize(width: 900, height: 600)),
+            ("smallest", .bars, .thirtyOne, "Rock", 12, CGSize(width: 960, height: 600)),
             ("flat", .bars, .ten, "Flat", 6, CGSize(width: 1240, height: 780)),
             ("fullscreen", .bars, .ten, "Loudness", 12, CGSize(width: 1470, height: 920)),
             ("fullscreen-bar", .bars, .ten, "Loudness", 12, CGSize(width: 1470, height: 920)),
             ("vocals", .bars, .ten, "Loudness", 3, CGSize(width: 1240, height: 780)),
-            ("smallest-vocals", .bars, .ten, "Loudness", 3, CGSize(width: 900, height: 600)),
+            ("smallest-vocals", .bars, .ten, "Loudness", 3, CGSize(width: 960, height: 600)),
+            ("meters", .meters, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
+            ("meters-amber", .meters, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
+            ("meters-ivory", .meters, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
+            ("meters-blue", .meters, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
+            ("meters-night", .meters, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
+            ("meters-smallest", .meters, .ten, "Flat", 3, CGSize(width: 960, height: 600)),
+            ("fullscreen-meters", .meters, .ten, "Flat", 3, CGSize(width: 1470, height: 920)),
             ("bars-notes", .bars, .ten, "Flat", 12, CGSize(width: 1240, height: 780)),
             ("curve-notes", .curve, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
             ("waterfall-notes", .waterfall, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
             ("waterfall-down-notes", .waterfall, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
-            ("smallest-notes", .bars, .ten, "Flat", 3, CGSize(width: 900, height: 600)),
+            ("smallest-notes", .bars, .ten, "Flat", 3, CGSize(width: 960, height: 600)),
             ("fullscreen-notes", .bars, .ten, "Flat", 12, CGSize(width: 1470, height: 920)),
             ("fullscreen-curve-notes", .curve, .ten, "Flat", 3, CGSize(width: 1470, height: 920)),
             ("fullscreen-waterfall-notes", .waterfall, .ten, "Flat", 3, CGSize(width: 1470, height: 920)),
@@ -47,6 +54,7 @@ enum Snapshot {
             if name.hasSuffix("vocals") { model.vocals = name == "vocals" ? 1 : -0.6 }
             model.vocalsShownOnly = name == "smallest-vocals"
             if name == "smallest-vocals" { model.level = 12 }        // everything in the bar at its widest
+            if view == .meters { model.meterFace = MeterFace(rawValue: name.replacingOccurrences(of: "meters-", with: "")) ?? .lime }
             model.showNotes = name.hasSuffix("notes")
             let isFull = name.hasPrefix("fullscreen")
             if view == .waterfall { model.barColours = .fire; model.waterfallDirection = name.contains("down") ? .downwards : .leftToRight }

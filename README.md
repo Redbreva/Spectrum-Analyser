@@ -35,7 +35,7 @@ install, and no third-party code.
 | Compare with the unequalised sound | The **Equaliser** switch, or ⌘B |
 | Take out the vocals, or hear only them | The **Vocals** slider: left takes them out, right leaves only them. Double-click for normal |
 | Do that to the picture but not the sound | The speaker button beside **Vocals**; it turns into an eye |
-| Change the view | ⌘1 Bars, ⌘2 Curve, ⌘3 Waterfall |
+| Change the view | ⌘1 Bars, ⌘2 Curve, ⌘3 Waterfall, ⌘4 VU Meters |
 | Fill the screen with just the spectrum | The arrows button at the right of the top bar, or ⇧⌘F; the same again, or Esc, to go back |
 | Show where the notes are | The piano button in the top bar, or ⇧⌘N |
 | Read a frequency, note and level | Point at the spectrum |
@@ -45,7 +45,7 @@ The coloured **bars** are the sound you hear, the **grey** line is the sound as 
 **amber** sliders are your settings. The amber line is the equaliser's true combined response: what it
 actually does to the sound.
 
-- **Colours**: eight schemes, shared by all three views, from the button showing the current colours or
+- **Colours**: eight schemes, shared by the bars, curve and waterfall, from the button showing the current colours or
   View › Colours. Most colour by loudness: the top colour goes to the loudest parts of the music at the
   time, and on the level meters it means close to full scale. Rainbow colours by pitch.
 - **Waterfall** shows the last 12 seconds, in the same colours: dark for quiet, bright for loud. Time runs
@@ -59,16 +59,24 @@ actually does to the sound.
   behind it. Each note stays above its own frequency, so a held note makes a ridge and a beat makes a row of
   hills. Read levels from the bright curve at the front: the ones behind are raised to look further away. For
   the front curve alone, turn off **Show Trail**, under the sliders button in the top bar.
+- **VU Meters** shows two needles instead of a spectrum: the left and right level of the sound you hear. They
+  move like the real thing, following the average level rather than the peaks and taking 0.3 seconds to get
+  there. The orange needle marks the highest level lately, **Current** and **Max.** give both as figures in dB,
+  and the **OL** lamp lights when the sound reaches full scale. Under the sliders button in the top bar you can
+  choose which level reads 0 VU. **Automatic** sets it from the loudest parts of what is playing, so quiet and
+  loud music both use the whole dial; the level it has chosen is shown at the top of each meter. The colours
+  button offers Lime, Amber, Ivory, Ice Blue and Night.
 - **Peak hold**: the short lines left above the bars and meters at recent peaks, and the faint line above the
   curve when neither the trail nor the original is showing. Turn them off with **Show Peak Hold**, under the
-  sliders button in the top bar. Full screen never shows them.
-- **Full screen spectrum** shows the bars, curve or waterfall and nothing else, right to the edges (with the
+  sliders button in the top bar. Full screen never shows them,
+  except for the orange needles on the VU meters.
+- **Full screen spectrum** shows the bars, curve, waterfall or meters and nothing else, right to the edges (with the
   piano keys along the bottom or right if the notes are switched on).
   Bars and curve are stretched so that the loudest come close to the top. The equaliser carries on working.
   Move the mouse to bring back the top bar; it hides again after a few seconds. The Mac stays awake
   and the screen saver stays off until you leave full screen, even when the music is paused.
-- **Notes**: the piano button in the top bar (or ⇧⌘N) puts a piano keyboard along the frequency scale of any
-  view (up the right-hand side, beside the newest sound, when the waterfall runs left to right), in full
+- **Notes**: the piano button in the top bar (or ⇧⌘N) puts a piano keyboard along the frequency scale of the
+  bars, curve or waterfall (up the right-hand side, beside the newest sound, when the waterfall runs left to right), in full
   screen too, tuned to equal temperament with A4 at 440 Hz. The octaves are numbered so that
   middle C is C4, and the A4 key is orange. Pale stripes mark the white keys where there is room, and a line
   marks the start of each octave. Keys beyond the 88 of a real piano are dim. With the finest bars, each bar
@@ -101,6 +109,8 @@ actually does to the sound.
 ![Waterfall view](docs/waterfall.png)
 
 ![The waterfall full screen with the notes showing](docs/notes.png)
+
+![VU meters](docs/meters.png)
 
 ## Good to know
 

@@ -5,9 +5,9 @@ import Observation
 import SpectrumCore
 
 enum SpectrumView: String, CaseIterable, Codable {
-    case bars, curve, waterfall
-    var title: String { rawValue.capitalized }
-    var symbol: String { ["bars": "chart.bar.fill", "curve": "waveform.path", "waterfall": "water.waves"][rawValue]! }
+    case bars, curve, waterfall, meters
+    var title: String { self == .meters ? "VU Meters" : rawValue.capitalized }
+    var shortTitle: String { self == .meters ? "VU" : title }
 }
 
 /// Which way time runs on the waterfall.
@@ -44,6 +44,8 @@ struct SavedSettings: Codable {
     var showNotes = false
     var barColours = BarColours.blue
     var waterfallDirection = WaterfallDirection.leftToRight
+    var meterFace = MeterFace.lime
+    var meterZero = MeterZero.auto
     var presets: [Preset] = []
 }
 
@@ -59,7 +61,7 @@ extension SavedSettings {
         read(.isOn, &isOn); read(.layout, &layout); read(.gains, &gains); read(.level, &level)
         read(.autoLevel, &autoLevel); read(.bypass, &bypass); read(.vocals, &vocals); read(.vocalsShownOnly, &vocalsShownOnly); read(.view, &view); read(.perOctave, &perOctave)
         read(.fall, &fall); read(.showOriginal, &showOriginal); read(.showPeaks, &showPeaks); read(.showTrail, &showTrail); read(.showNotes, &showNotes); read(.barColours, &barColours)
-        read(.waterfallDirection, &waterfallDirection); read(.presets, &presets)
+        read(.waterfallDirection, &waterfallDirection); read(.meterFace, &meterFace); read(.meterZero, &meterZero); read(.presets, &presets)
         sourceID = try? c.decodeIfPresent(String.self, forKey: .sourceID)
         sourceName = try? c.decodeIfPresent(String.self, forKey: .sourceName)
         vocals = min(max(vocals, -1), 1)
@@ -134,9 +136,11 @@ final class AppModel {
     var showTrail = true { didSet { save() } }
     /// Piano keys along the frequency axis, and the notes marked across the picture.
     var showNotes = false { didSet { save() } }
-    var keys: Metrics.Keys { !showNotes ? .none : view == .waterfall && waterfallDirection == .leftToRight ? .beside : .below }
+    var keys: Metrics.Keys { !showNotes || view == .meters ? .none : view == .waterfall && waterfallDirection == .leftToRight ? .beside : .below }
     var barColours = BarColours.blue { didSet { save() } }
     var waterfallDirection = WaterfallDirection.leftToRight { didSet { save() } }
+    var meterFace = MeterFace.lime { didSet { save() } }
+    var meterZero = MeterZero.auto { didSet { save() } }
 
     @ObservationIgnored let fullScreen = FullScreenSpectrum()
     @ObservationIgnored let engine: OpaquePointer
@@ -171,6 +175,7 @@ final class AppModel {
             layout = s.layout; gains = s.gains; level = s.level; autoLevel = s.autoLevel; bypass = s.bypass; vocals = s.vocals; vocalsShownOnly = s.vocalsShownOnly
             view = s.view; perOctave = s.perOctave; fall = s.fall; showOriginal = s.showOriginal; showPeaks = s.showPeaks; barColours = s.barColours
             waterfallDirection = s.waterfallDirection; showTrail = s.showTrail; showNotes = s.showNotes
+            meterFace = s.meterFace; meterZero = s.meterZero
             userPresets = s.presets
         }
         options.adjust(self)
@@ -470,7 +475,7 @@ final class AppModel {
         let s = SavedSettings(isOn: isOn, sourceID: sourceID, sourceName: sourceName, layout: layout, gains: gains,
                               level: level, autoLevel: autoLevel, bypass: bypass, vocals: vocals, vocalsShownOnly: vocalsShownOnly, view: view, perOctave: perOctave,
                               fall: fall, showOriginal: showOriginal, showPeaks: showPeaks, showTrail: showTrail, showNotes: showNotes, barColours: barColours,
-                              waterfallDirection: waterfallDirection, presets: userPresets)
+                              waterfallDirection: waterfallDirection, meterFace: meterFace, meterZero: meterZero, presets: userPresets)
         if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: Self.settingsKey) }
     }
 }

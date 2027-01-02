@@ -269,7 +269,7 @@ final class SpectrumRenderer {
         func fraction(_ db: Float) -> Float { Float(p.maxY - y(db)) / Float(p.height) }
 
         // The level meters share the spectrum's scale.
-        for side in 0..<2 where live.meters.level.count == 2 && !bare {
+        for side in 0..<2 where live.meters.level.count == 2 && !bare && model.view != .meters {
             let m = Metrics.meter(side, size, p)
             quad(m.minX, m.minY, m.maxX, m.maxY, track)
             quad(m.minX, y(live.meters.level[side]), m.maxX, m.maxY, blue, kind: 1, base: m.maxY, full: m.height)
@@ -278,11 +278,27 @@ final class SpectrumRenderer {
         }
 
         let waterfallStart = vertices.count
+        if model.view == .meters {
+            for (side, d) in MeterDial.pair(in: size, bare: bare).enumerated() {
+                let needle = live.vu.needles[side], face = model.meterFace
+                func draw(_ level: Double, _ width: CGFloat, _ c: SIMD4<Float>) {
+                    let m = live.vu.multiple(level)
+                    // A soft shadow on the dial, then the needle standing clear of it.
+                    for w in [8.0, 5.5, 3.0] { line(d.needle(m, shift: CGPoint(x: 5, y: 5)), width: w * d.scale, [0, 0, 0, 0.09]) }
+                    line(d.needle(m), width: width * d.scale, c)
+                }
+                if model.showPeaks { draw(needle.highest, 2.2, face.highestNeedle) }
+                draw(needle.level, 2.8, face.needle)
+            }
+            return waterfallStart
+        }
         let b = live.bands
         guard live.output.level.count == b.count else { return waterfallStart }
         let original = live.showsOriginal && live.original.level.count == b.count ? live.original.level : []
 
         switch model.view {
+        case .meters: break                            // drawn already
+
         case .waterfall:
             let shown = Float(Self.shownRows)
             func v(_ x: CGFloat, _ yy: CGFloat, _ u: Float, _ age: Float) -> Vertex {

@@ -11,7 +11,7 @@ import SpectrumCore
 ///   --log <file>          write one line of measurements every half second
 ///   --quit-after <s>      quit after that many seconds
 ///   --source <bundle id>  listen to one app
-///   --view <name>         start with bars, curve or waterfall
+///   --view <name>         start with bars, curve, waterfall or meters
 ///   --vocals <-1...1>     take the vocals out, or leave only them
 ///   --vocals-shown-only    with --vocals, change the display and leave the sound alone
 ///   --full-screen         go to the full screen spectrum after a second, and leave it two seconds before quitting
