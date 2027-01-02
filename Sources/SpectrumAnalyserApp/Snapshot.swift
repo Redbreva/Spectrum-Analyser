@@ -28,6 +28,11 @@ enum Snapshot {
             ("fullscreen-bar", .bars, .ten, "Loudness", 12, CGSize(width: 1470, height: 920)),
             ("vocals", .bars, .ten, "Loudness", 3, CGSize(width: 1240, height: 780)),
             ("smallest-vocals", .bars, .ten, "Loudness", 3, CGSize(width: 960, height: 600)),
+            ("reflected", .bars, .ten, "Loudness", 3, CGSize(width: 1240, height: 780)),
+            ("curve-reflected", .curve, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
+            ("smallest-reflected", .bars, .ten, "Rock", 12, CGSize(width: 960, height: 600)),
+            ("fullscreen-reflected", .bars, .ten, "Flat", 12, CGSize(width: 1470, height: 920)),
+            ("fullscreen-curve-reflected", .curve, .ten, "Flat", 3, CGSize(width: 1470, height: 920)),
             ("meters", .meters, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
             ("meters-amber", .meters, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
             ("meters-ivory", .meters, .ten, "Flat", 3, CGSize(width: 1240, height: 780)),
@@ -55,6 +60,7 @@ enum Snapshot {
             model.vocalsShownOnly = name == "smallest-vocals"
             if name == "smallest-vocals" { model.level = 12 }        // everything in the bar at its widest
             if view == .meters { model.meterFace = MeterFace(rawValue: name.replacingOccurrences(of: "meters-", with: "")) ?? .lime }
+            model.reflect = name.hasSuffix("reflected")
             model.showNotes = name.hasSuffix("notes")
             let isFull = name.hasPrefix("fullscreen")
             if view == .waterfall { model.barColours = .fire; model.waterfallDirection = name.contains("down") ? .downwards : .leftToRight }

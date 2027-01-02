@@ -52,7 +52,9 @@ public final class SpectrumAnalyser {
         let scale: Float
         var re: [Float], im: [Float], outRe: [Float], outIm: [Float]
         /// Running total of power, so that any band is one subtraction. Double, to keep the quiet end exact.
+        /// For both channels together, or the left one when they are kept apart.
         var cumulative: [Double]
+        var rightCumulative: [Double]
 
         init(size: Int) {
             self.size = size
@@ -66,16 +68,29 @@ public final class SpectrumAnalyser {
             scale = 4 / (Float(size) * sum) / 4
             re = window; im = window; outRe = window; outIm = window
             cumulative = [Double](repeating: 0, count: size / 2 + 1)
+            rightCumulative = cumulative
         }
         deinit { vDSP_DFT_DestroySetup(setup) }
 
-        func run(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>) {
+        func run(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>, apart: Bool) {
             let n = vDSP_Length(size)
             vDSP_vmul(left, 1, window, 1, &re, 1, n)
             vDSP_vmul(right, 1, window, 1, &im, 1, n)
             vDSP_DFT_Execute(setup, re, im, &outRe, &outIm)
             var total = 0.0
-            cumulative[0] = 0
+            if apart {
+                // 2L[k] = Z[k] + conj Z[-k] and 2iR[k] = Z[k] - conj Z[-k]. Their average is the total for both below.
+                var totalRight = 0.0
+                for k in 0..<(size / 2) {
+                    let m = k == 0 ? 0 : size - k
+                    let a = outRe[k] + outRe[m], b = outIm[k] - outIm[m], c = outRe[k] - outRe[m], d = outIm[k] + outIm[m]
+                    total += Double((a * a + b * b) * scale)
+                    totalRight += Double((c * c + d * d) * scale)
+                    cumulative[k + 1] = total
+                    rightCumulative[k + 1] = totalRight
+                }
+                return
+            }
             for k in 0..<(size / 2) {
                 let m = k == 0 ? 0 : size - k
                 let p = outRe[k] * outRe[k] + outIm[k] * outIm[k] + outRe[m] * outRe[m] + outIm[m] * outIm[m]
@@ -85,13 +100,14 @@ public final class SpectrumAnalyser {
         }
 
         /// Power between two frequencies. Bin k covers k-0.5 to k+0.5.
-        func power(_ low: Double, _ high: Double, _ rate: Double) -> Double {
-            max(0, at(high * Double(size) / rate + 0.5) - at(low * Double(size) / rate + 0.5))
+        func power(_ low: Double, _ high: Double, _ rate: Double, ofRight: Bool) -> Double {
+            let a = low * Double(size) / rate + 0.5, b = high * Double(size) / rate + 0.5
+            return max(0, ofRight ? at(b, rightCumulative) - at(a, rightCumulative) : at(b, cumulative) - at(a, cumulative))
         }
-        private func at(_ x: Double) -> Double {
+        private func at(_ x: Double, _ sums: [Double]) -> Double {
             let p = min(max(x, 0), Double(size / 2) - 0.001)
             let i = Int(p)
-            return cumulative[i] + (cumulative[i + 1] - cumulative[i]) * (p - Double(i))
+            return sums[i] + (sums[i + 1] - sums[i]) * (p - Double(i))
         }
     }
 
@@ -115,8 +131,12 @@ public final class SpectrumAnalyser {
         SpectrumAnalyser(sizes: [8192, 4096, 2048, 1024], handover: [200, 1000, 4000], sharesMiddle: true)
     }
 
-    /// Takes a fresh look at the newest sound. Call once per picture, then measure any bands.
-    public func capture(_ engine: OpaquePointer, _ which: eq_history) {
+    private var isApart = false
+
+    /// Takes a fresh look at the newest sound. Call once per picture, then measure any bands. With apart, the
+    /// left and right channels are kept separate; otherwise their average power is measured.
+    public func capture(_ engine: OpaquePointer, _ which: eq_history, apart: Bool = false) {
+        isApart = apart
         let r = eq_sample_rate(engine)
         if r != rate {
             rate = r
@@ -132,25 +152,30 @@ public final class SpectrumAnalyser {
             right.withUnsafeBufferPointer { r in
                 for s in stages {
                     let start = sharesMiddle ? (n - s.size) / 2 : n - s.size
-                    s.run(l.baseAddress! + start, r.baseAddress! + start)
+                    s.run(l.baseAddress! + start, r.baseAddress! + start, apart: apart)
                 }
             }
         }
     }
 
-    /// Levels in dBFS for the sound last captured.
+    /// Levels in dBFS for the sound last captured. If the channels were kept apart, all of the left one's
+    /// bands come first and then all of the right one's.
     public func measure(_ bands: Bands, into out: inout [Float]) {
-        if out.count != bands.count { out = [Float](repeating: Self.floorDB, count: bands.count) }
+        let count = bands.count * (isApart ? 2 : 1)
+        if out.count != count { out = [Float](repeating: Self.floorDB, count: count) }
         guard !stages.isEmpty else { return }
         for i in 0..<bands.count {
             let lo = bands.low[i], hi = min(bands.high[i], rate / 2), c = bands.centre[i]
-            guard lo < rate / 2 else { out[i] = Self.floorDB; continue }
-            var p = 0.0
-            for s in stages.indices {
-                let w = weight(s, c)
-                if w > 0 { p += w * stages[s].power(lo, hi, rate) }
+            for side in 0..<(isApart ? 2 : 1) {
+                let at = i + side * bands.count
+                guard lo < rate / 2 else { out[at] = Self.floorDB; continue }
+                var p = 0.0
+                for s in stages.indices {
+                    let w = weight(s, c)
+                    if w > 0 { p += w * stages[s].power(lo, hi, rate, ofRight: side == 1) }
+                }
+                out[at] = max(Self.floorDB, Float(10 * log10(p + 1e-13)))
             }
-            out[i] = max(Self.floorDB, Float(10 * log10(p + 1e-13)))
         }
     }
 

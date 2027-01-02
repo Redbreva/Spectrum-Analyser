@@ -14,8 +14,9 @@ import SpectrumCore
 ///   --view <name>         start with bars, curve, waterfall or meters
 ///   --vocals <-1...1>     take the vocals out, or leave only them
 ///   --vocals-shown-only    with --vocals, change the display and leave the sound alone
+///   --reflect             bars and curve with left going up and right going down
 ///   --full-screen         go to the full screen spectrum after a second, and leave it two seconds before quitting
-///   --boost <Hz>,<dB>     set one slider (repeatable); any of the last six leaves saved settings alone
+///   --boost <Hz>,<dB>     set one slider (repeatable); any of the last seven leaves saved settings alone
 struct LaunchOptions {
     var snapshotFolder: String?
     var musicFile: String?
@@ -25,12 +26,13 @@ struct LaunchOptions {
     var source: String?
     var view: SpectrumView?
     var fullScreen = false
+    var reflect = false
     var vocals: Double?
     var vocalsShownOnly = false
     var boosts: [(Double, Double)] = []
 
     var isSnapshot: Bool { snapshotFolder != nil }
-    var usesSavedSettings: Bool { !isSnapshot && logFile == nil && source == nil && view == nil && !fullScreen && vocals == nil && boosts.isEmpty }
+    var usesSavedSettings: Bool { !isSnapshot && logFile == nil && source == nil && view == nil && !fullScreen && !reflect && vocals == nil && boosts.isEmpty }
 
     init(_ arguments: [String]) {
         var i = 1
@@ -45,6 +47,7 @@ struct LaunchOptions {
             case "--source": source = next; i += 1
             case "--view": view = SpectrumView(rawValue: next); i += 1
             case "--full-screen": fullScreen = true
+            case "--reflect": reflect = true
             case "--vocals-shown-only": vocalsShownOnly = true
             case "--vocals": vocals = Double(next); i += 1
             case "--boost":
@@ -60,6 +63,7 @@ struct LaunchOptions {
     @MainActor func adjust(_ model: AppModel) {
         if let source { model.useSource(id: source) }
         if let view { model.view = view }
+        if reflect { model.reflect = true }
         if vocals != nil { model.vocalsShownOnly = vocalsShownOnly }
         if let vocals { model.vocals = min(max(vocals, -1), 1) }
         guard !boosts.isEmpty else { return }

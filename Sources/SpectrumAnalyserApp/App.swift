@@ -46,6 +46,8 @@ struct SpectrumAnalyserApp: App {
                     }
                     Divider()
                     Toggle("Show Notes", isOn: $model.showNotes).keyboardShortcut("n", modifiers: [.command, .shift]).disabled(model.view == .meters)
+                    Toggle("Reflect Left and Right", isOn: $model.reflect).keyboardShortcut("r", modifiers: [.command, .shift])
+                        .disabled(model.view != .bars && model.view != .curve)
                     Menu("Colours") { if model.view == .meters { MeterFacePicker(model: model) } else { BarColoursPicker(model: model) } }
                     Menu("Waterfall Direction") { WaterfallDirectionPicker(model: model) }
                     Divider()

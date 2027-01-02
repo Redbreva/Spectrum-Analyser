@@ -132,13 +132,14 @@ struct ContentView: View {
                     Toggle("Show Original", isOn: $model.showOriginal)
                 }
                 if model.view == .curve { Toggle("Show Trail", isOn: $model.showTrail) }
+                if model.view == .bars || model.view == .curve { Toggle("Reflect Left and Right", isOn: $model.reflect) }
                 Toggle("Show Peak Hold", isOn: $model.showPeaks).disabled(model.fullScreen.isOn && !isMeters)
             } label: { Image(systemName: "slider.horizontal.3") }
             .fixedSize().menuIndicator(.hidden)
             .help(model.view == .waterfall ? "Which way time runs, and whether to show peak hold lines on the meters"
                   : isMeters ? "Which level reads 0 VU, and whether to show the second needle at the highest level lately"
-                  : model.view == .curve ? "How fast the curve falls, and whether to show the original sound, the trail and peak hold lines"
-                  : "How fast the bars fall, and whether to show the original sound and peak hold lines")
+                  : model.view == .curve ? "How fast the curve falls, and whether to show the original sound, the trail, peak hold lines, and left and right separately"
+                  : "How fast the bars fall, and whether to show the original sound, peak hold lines, and left and right separately")
             .accessibilityLabel("Display options")
             Picker("View", selection: $model.view) {
                 ForEach(SpectrumView.allCases, id: \.self) { Text($0.shortTitle).tag($0) }

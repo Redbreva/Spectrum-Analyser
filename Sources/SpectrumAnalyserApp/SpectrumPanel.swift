@@ -46,9 +46,16 @@ struct SpectrumPanel: View {
         plot.minY + plot.height * (Double(LiveDisplay.topDB) - db) / Double(LiveDisplay.topDB - LiveDisplay.bottomDB)
     }
 
+    /// The dB scale: each level to mark, and its height. Reflected, it runs both ways from the middle.
+    private func levels(_ plot: CGRect) -> [(dB: Int, y: CGFloat)] {
+        guard model.isReflected else { return stride(from: 0, through: -80, by: -10).map { ($0, y(Double($0), plot)) } }
+        let up = stride(from: 0, through: -80, by: -20).map { (dB: $0, y: plot.minY + (y(Double($0), plot) - plot.minY) / 2) }
+        return up + up.dropLast().map { ($0.dB, plot.minY + plot.maxY - $0.y) }
+    }
+
     private func grid(_ c: inout GraphicsContext, _ plot: CGRect) {
-        for db in stride(from: 0.0, through: -80, by: -10) {
-            c.stroke(Path { $0.move(to: CGPoint(x: plot.minX, y: y(db, plot))); $0.addLine(to: CGPoint(x: plot.maxX, y: y(db, plot))) },
+        for (db, y) in levels(plot) {
+            c.stroke(Path { $0.move(to: CGPoint(x: plot.minX, y: y)); $0.addLine(to: CGPoint(x: plot.maxX, y: y)) },
                      with: .color(db == -80 ? Theme.gridStrong : Theme.grid), lineWidth: 1)
         }
         for f in BandLayout.ten.frequencies {
@@ -63,7 +70,10 @@ struct SpectrumPanel: View {
         }
         let left = plot.minX - 8, foot = plot.maxY + 12 + (model.keys == .below ? Metrics.keyLength : 0)
         for side in 0..<2 {
-            text(side == 0 ? "L" : "R", CGPoint(x: Metrics.meter(side, size, plot).midX, y: plot.maxY + 12), .center)
+            if model.isReflected {          // in place of the level meters, which would only repeat it
+                c.draw(Text(side == 0 ? "Left" : "Right").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.inkSecond),
+                       at: CGPoint(x: size.width - Metrics.right / 2, y: plot.minY + plot.height * (side == 0 ? 0.25 : 0.75)), anchor: .center)
+            } else { text(side == 0 ? "L" : "R", CGPoint(x: Metrics.meter(side, size, plot).midX, y: plot.maxY + 12), .center) }
         }
         if model.view == .waterfall {
             let times = stride(from: 0.0, through: 10, by: 2)
@@ -78,8 +88,8 @@ struct SpectrumPanel: View {
             }
             for s in times { text(s == 0 ? "now" : "\(Int(s)) s", CGPoint(x: left, y: plot.minY + (s == 0 ? 5 : plot.height * s / SpectrumRenderer.shownSeconds)), .trailing) }
         } else {
-            for db in stride(from: 0, through: -80, by: -10) {
-                text(db == 0 ? "0 dB" : "\(db)".replacingOccurrences(of: "-", with: "−"), CGPoint(x: left, y: y(Double(db), plot)), .trailing)
+            for (db, y) in levels(plot) {
+                text(db == 0 ? "0 dB" : "\(db)".replacingOccurrences(of: "-", with: "−"), CGPoint(x: left, y: y), .trailing)
             }
         }
         for f in BandLayout.ten.frequencies {
@@ -144,7 +154,8 @@ struct SpectrumPanel: View {
                     Text(noteName(f)).foregroundStyle(Theme.inkSecond)
                     if model.view == .waterfall {
                         Text(String(format: "%.1f s ago", (sideways ? 1 - right : down) * SpectrumRenderer.shownSeconds)).foregroundStyle(Theme.ink)
-                    } else if let db = renderer?.live.level(at: f) {
+                    } else if let db = renderer?.live.level(at: f, side: model.isReflected && down > 0.5 ? 1 : 0) {
+                        if model.isReflected { Text(down > 0.5 ? "Right" : "Left").foregroundStyle(Theme.inkSecond) }
                         Text(db <= LiveDisplay.bottomDB ? "quiet" : String(format: "%.0f dB", db)).foregroundStyle(Theme.ink)
                     }
                 }

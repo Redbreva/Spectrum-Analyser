@@ -36,6 +36,7 @@ final class SpectrumRenderer {
         var byPitch: Float
         var width: Float = 1, alpha: Float = 1
         var isHidden: Float = 0                             // partly, by the next curve forward
+        var flip: Float = 0                                 // if not 0, turn upside down: twice the height to turn about
     }
 
     static let shader = """
@@ -57,7 +58,7 @@ final class SpectrumRenderer {
         float2 size, origin;
         float step, tall, ceiling, bottomDB, spanDB, reach, pitchStep;
         uint last;
-        float fillTop, fillFoot, fade, pale, byPitch, width, alpha, isHidden;
+        float fillTop, fillFoot, fade, pale, byPitch, width, alpha, isHidden, flip;
     };
     constant float3 panel = float3(\(BarColours.quiet.x), \(BarColours.quiet.y), \(BarColours.quiet.z));
 
@@ -66,6 +67,11 @@ final class SpectrumRenderer {
     }
     static float2 curve_point(int i, const device float *levels, constant Curve &c) {
         return float2(c.origin.x + c.step * clamp(i, 0, int(c.last)), max(c.ceiling, c.origin.y - c.tall * curve_height(i, levels, c)));
+    }
+    // Everything is worked out the right way up. This turns it over at the end, if it is to be.
+    static float4 curve_place(float2 p, constant Curve &c) {
+        float y = c.flip > 0 ? c.flip - p.y : p.y;
+        return float4(p.x / c.size.x * 2 - 1, 1 - y / c.size.y * 2, 0, 1);
     }
     static float3 curve_colour(int i, const device float *levels, constant Curve &c, constant float4 *scheme) {
         float t = c.byPitch > 0 ? i * c.pitchStep : curve_height(i, levels, c) / c.reach;
@@ -91,7 +97,7 @@ final class SpectrumRenderer {
             up = c.origin.y - top > 0.01 ? (c.origin.y - low) / (c.origin.y - top) : 0;
         }
         Varying o;
-        o.position = float4(p.x / c.size.x * 2 - 1, 1 - p.y / c.size.y * 2, 0, 1);
+        o.position = curve_place(p, c);
         o.local = float2(up * curve_height(i, levels, c) / c.reach, mix(c.fillFoot, c.fillTop, up));
         o.colour = float4(curve_colour(i, levels, c, scheme), 1);
         o.kind = c.byPitch > 0 ? 4 : 2;
@@ -106,7 +112,7 @@ final class SpectrumRenderer {
         float2 across = float2(-along.y, along.x) / max(length(along), 0.001) * c.width / 2;
         float2 p = curve_point(i, levels, c) + (id & 1 ? across : -across);
         Varying o;
-        o.position = float4(p.x / c.size.x * 2 - 1, 1 - p.y / c.size.y * 2, 0, 1);
+        o.position = curve_place(p, c);
         o.local = float2(0);
         o.colour = float4(mix(mix(panel, curve_colour(i, levels, c, scheme), c.fade), float3(1), c.pale), c.alpha);
         o.kind = 0;
@@ -156,7 +162,7 @@ final class SpectrumRenderer {
     private let inFlight = DispatchSemaphore(value: 3)
     private var multisample: MTLTexture?
     private var vertices: [Vertex] = []
-    private var curves: [([Float], Curve)] = []         // furthest first
+    private var curves: [[([Float], Curve)]] = []       // for each side, furthest first
     private var colours = BarColours.blue
     private var colourTable = BarColours.blue.table
     static let rows = 720                               // 12 seconds, of which a few rows are never shown
@@ -231,7 +237,7 @@ final class SpectrumRenderer {
 
     private func quad(_ x0: CGFloat, _ y0: CGFloat, _ x1: CGFloat, _ y1: CGFloat, _ c: SIMD4<Float>, kind: Float = 0, base: CGFloat = 0, full: CGFloat = 1) {
         func v(_ x: CGFloat, _ y: CGFloat) -> Vertex {
-            Vertex(position: [Float(x), Float(y)], local: [Float((base - y) / full), Float(base - y)], colour: c, kind: kind)
+            Vertex(position: [Float(x), Float(y)], local: [Float(abs(base - y) / full), Float(abs(base - y))], colour: c, kind: kind)
         }
         let a = v(x0, y0), b = v(x1, y0), d = v(x0, y1), e = v(x1, y1)
         vertices += [a, b, d, b, e, d]
@@ -260,16 +266,22 @@ final class SpectrumRenderer {
         let p = Metrics.plot(size, bare: bare, keys: model.keys)
         let peaks = model.showPeaks && !bare
         let span = CGFloat((bare ? live.fullScreenTop : LiveDisplay.topDB) - LiveDisplay.bottomDB)
-        func y(_ db: Float) -> CGFloat { p.maxY - p.height * min(max(CGFloat(db - LiveDisplay.bottomDB) / span, 0), 1) }
+        // Reflected, the left channel goes up from the middle and the right one down.
+        let sides = live.sides, tall = p.height / CGFloat(sides)
+        func base(_ side: Int) -> CGFloat { sides == 1 ? p.maxY : p.midY + (side == 0 ? -2 : 2) }
+        func y(_ db: Float, _ side: Int = 0) -> CGFloat {
+            let up = tall * min(max(CGFloat(db - LiveDisplay.bottomDB) / span, 0), 1)
+            return side == 0 ? base(0) - up : base(1) + up
+        }
 
         let blue = SIMD4<Float>(0.40, 0.655, 0.937, 1), pale = SIMD4<Float>(0.80, 0.89, 1.0, 1)
         let neutral = SIMD4<Float>(0.78, 0.77, 0.74, 0.85), track = SIMD4<Float>(1, 1, 1, 0.045)
 
         if colours != model.barColours { loadColours() }
-        func fraction(_ db: Float) -> Float { Float(p.maxY - y(db)) / Float(p.height) }
+        func fraction(_ db: Float) -> Float { Float(base(0) - y(db)) / Float(tall) }
 
         // The level meters share the spectrum's scale.
-        for side in 0..<2 where live.meters.level.count == 2 && !bare && model.view != .meters {
+        for side in 0..<2 where live.meters.level.count == 2 && !bare && model.view != .meters && sides == 1 {
             let m = Metrics.meter(side, size, p)
             quad(m.minX, m.minY, m.maxX, m.maxY, track)
             quad(m.minX, y(live.meters.level[side]), m.maxX, m.maxY, blue, kind: 1, base: m.maxY, full: m.height)
@@ -293,9 +305,10 @@ final class SpectrumRenderer {
             return waterfallStart
         }
         let b = live.bands
-        guard live.output.level.count == b.count else { return waterfallStart }
-        let original = live.showsOriginal && live.original.level.count == b.count ? live.original.level : []
+        guard live.output.level.count == b.count * sides else { return waterfallStart }
+        let original = live.showsOriginal && live.original.level.count == b.count * sides ? live.original.level : []
 
+        if sides == 2 { quad(p.minX, p.midY - 0.5, p.maxX, p.midY + 0.5, neutral * [1, 1, 1, 0.7]) }
         switch model.view {
         case .meters: break                            // drawn already
 
@@ -311,60 +324,68 @@ final class SpectrumRenderer {
             vertices += [a, c, d, c, e, d]
 
         case .bars:
-            var steps: [CGPoint] = []
             let reach = CGFloat(max(0.05, fraction(live.colourTop)))      // the height that gets the top colour
-            for i in 0..<b.count {
-                let x0 = p.minX + p.width * FrequencyAxis.position(b.low[i]), x1 = p.minX + p.width * FrequencyAxis.position(b.high[i])
-                let gap = min(3, max(1, (x1 - x0) * 0.12)) / 2
-                let pitch = Float(i) / Float(max(1, b.count - 1))
-                quad(x0 + gap, y(live.output.level[i]), x1 - gap, p.maxY, colours.isByPitch ? colours.colour(at: pitch) : blue,
-                     kind: colours.isByPitch ? 3 : 1, base: p.maxY, full: p.height * reach)
-                let top = live.output.peak[i]
-                if peaks, top > LiveDisplay.bottomDB { quad(x0 + gap, y(top) - 1, x1 - gap, y(top) + 1, colours.peak(at: colours.isByPitch ? pitch : min(1, fraction(top) / Float(reach)))) }
-                if !original.isEmpty { steps += [CGPoint(x: x0, y: y(original[i])), CGPoint(x: x1, y: y(original[i]))] }
-            }
-            // The original as a stepped outline.
-            for i in stride(from: 0, to: steps.count, by: 2) {
-                quad(steps[i].x, steps[i].y - 0.75, steps[i + 1].x, steps[i].y + 0.75, neutral)
-                if i + 2 < steps.count {
-                    let a = min(steps[i].y, steps[i + 2].y), c = max(steps[i].y, steps[i + 2].y)
-                    quad(steps[i + 1].x - 0.5, a, steps[i + 1].x + 0.5, c, neutral * [1, 1, 1, 0.6])
+            for side in 0..<sides {
+                var steps: [CGPoint] = []
+                for i in 0..<b.count {
+                    let at = side * b.count + i
+                    let x0 = p.minX + p.width * FrequencyAxis.position(b.low[i]), x1 = p.minX + p.width * FrequencyAxis.position(b.high[i])
+                    let gap = min(3, max(1, (x1 - x0) * 0.12)) / 2
+                    let pitch = Float(i) / Float(max(1, b.count - 1))
+                    quad(x0 + gap, y(live.output.level[at], side), x1 - gap, base(side), colours.isByPitch ? colours.colour(at: pitch) : blue,
+                         kind: colours.isByPitch ? 3 : 1, base: base(side), full: tall * reach)
+                    let top = live.output.peak[at]
+                    if peaks, top > LiveDisplay.bottomDB { quad(x0 + gap, y(top, side) - 1, x1 - gap, y(top, side) + 1, colours.peak(at: colours.isByPitch ? pitch : min(1, fraction(top) / Float(reach)))) }
+                    if !original.isEmpty { steps += [CGPoint(x: x0, y: y(original[at], side)), CGPoint(x: x1, y: y(original[at], side))] }
+                }
+                // The original as a stepped outline.
+                for i in stride(from: 0, to: steps.count, by: 2) {
+                    quad(steps[i].x, steps[i].y - 0.75, steps[i + 1].x, steps[i].y + 0.75, neutral)
+                    if i + 2 < steps.count {
+                        let a = min(steps[i].y, steps[i + 2].y), c = max(steps[i].y, steps[i + 2].y)
+                        quad(steps[i + 1].x - 0.5, a, steps[i + 1].x + 0.5, c, neutral * [1, 1, 1, 0.6])
+                    }
                 }
             }
 
         case .curve:
-            func path(_ v: [Float]) -> [CGPoint] {
-                v.indices.map { CGPoint(x: p.minX + p.width * FrequencyAxis.position(b.centre[$0]), y: y(v[$0])) }
+            func path(_ v: [Float], _ side: Int) -> [CGPoint] {
+                (0..<b.count).map { CGPoint(x: p.minX + p.width * FrequencyAxis.position(b.centre[$0]), y: y(v[side * b.count + $0], side)) }
             }
             let reach = max(0.05, fraction(live.colourTop))                // the height that gets the top colour
 
             /// One curve, solid down to its own baseline so that it hides what is behind it. Away runs from
             /// 0 for now to 1 for the oldest, which is further back: higher, smaller and fainter. It goes
             /// straight back, so that a held note is a ridge above its own frequency.
-            func curve(_ levels: [Float], every: Int, away: Float) {
+            func curve(_ levels: [Float], every: Int, away: Float, side: Int) {
                 let far: Float = 0.8, near = 1 / (1 + far * away), back = (1 - near) * (1 + far) / far
                 let isNow = away == 0, fade = isNow ? 1 : (1 - away) * 0.75
-                curves.append((levels, Curve(
-                    size: [Float(size.width), Float(size.height)], origin: [Float(p.minX), Float(p.maxY - p.height * 0.48 * CGFloat(back))],
-                    step: Float(p.width) * Float(every) / Float(b.count - 1), tall: Float(p.height) * near, ceiling: Float(p.minY),
+                curves[side].append((levels, Curve(
+                    size: [Float(size.width), Float(size.height)], origin: [Float(p.minX), Float(base(0) - tall * 0.48 * CGFloat(back))],
+                    step: Float(p.width) * Float(every) / Float(b.count - 1), tall: Float(tall) * near, ceiling: Float(p.minY),
                     bottomDB: LiveDisplay.bottomDB, spanDB: Float(span), reach: reach, pitchStep: 1 / Float(levels.count - 1), last: UInt32(levels.count - 1),
                     fillTop: isNow ? 0.62 : 0.30 * fade, fillFoot: isNow ? 0.10 : 0, fade: fade, pale: isNow ? 0.35 : 0,
-                    byPitch: colours.isByPitch ? 1 : 0)))
+                    byPitch: colours.isByPitch ? 1 : 0, flip: side == 0 ? 0 : Float(p.midY * 2))))
             }
-            for (i, levels) in live.trail.enumerated().reversed() where levels.count * 2 >= b.count {
-                let away = (Float(i) + live.trailFraction) / Float(LiveDisplay.trailLength)
-                if away > 0.004 && away < 1 { curve(levels, every: 2, away: away) }
+            for side in 0..<sides {
+                curves.append([])
+                for (i, levels) in live.trail.enumerated().reversed() where levels.count == sides && levels[side].count * 2 >= b.count {
+                    let away = (Float(i) + live.trailFraction) / Float(LiveDisplay.trailLength)
+                    if away > 0.004 && away < 1 { curve(levels[side], every: 2, away: away, side: side) }
+                }
+                curve(Array(live.output.level[side * b.count..<(side + 1) * b.count]), every: 1, away: 0, side: side)
             }
-            curve(live.output.level, every: 1, away: 0)
             // One faint line at a time: the original if it is showing, otherwise the recent peaks. The trail
             // shows where the sound has been already.
-            if !original.isEmpty { line(path(original), width: 1.5, neutral) }
-            else if peaks && !model.showTrail { line(path(live.output.peak), width: 1, pale * [1, 1, 1, 0.45]) }
+            for side in 0..<sides {
+                if !original.isEmpty { line(path(original, side), width: 1.5, neutral) }
+                else if peaks && !model.showTrail { line(path(live.output.peak, side), width: 1, pale * [1, 1, 1, 0.45]) }
+            }
         }
         return waterfallStart
     }
 
-    private func drawCurves(_ encoder: MTLRenderCommandEncoder) {
+    private func drawCurves(_ curves: [([Float], Curve)], _ encoder: MTLRenderCommandEncoder) {
         encoder.setVertexBytes(colourTable, length: MemoryLayout<SIMD4<Float>>.stride * colourTable.count, index: 2)
         for (i, (levels, look)) in curves.enumerated() {
             let nearer = curves[min(i + 1, curves.count - 1)].0
@@ -422,7 +443,7 @@ final class SpectrumRenderer {
         encoder.setFragmentTexture(waterfallColours, index: 1)
         encoder.setRenderPipelineState(shapes)
         if split > 0 { encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: min(split, count)) }
-        if !curves.isEmpty { drawCurves(encoder) }
+        for side in curves { drawCurves(side, encoder) }
         if count > split {
             encoder.setVertexBuffer(buffer, offset: 0, index: 0)           // the curves had their own
             encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)

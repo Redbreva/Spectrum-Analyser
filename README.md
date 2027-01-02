@@ -66,6 +66,9 @@ actually does to the sound.
   choose which level reads 0 VU. **Automatic** sets it from the loudest parts of what is playing, so quiet and
   loud music both use the whole dial; the level it has chosen is shown at the top of each meter. The colours
   button offers Lime, Amber, Ivory, Ice Blue and Night.
+- **Reflect Left and Right** splits the bars or the curve along a line across the middle: the left channel goes
+  up from it and the right channel goes down, each with its own dB scale. Turn it on under the sliders button
+  in the top bar, or with ⇧⌘R. It works in full screen too. The separate L and R level meters are left out.
 - **Peak hold**: the short lines left above the bars and meters at recent peaks, and the faint line above the
   curve when neither the trail nor the original is showing. Turn them off with **Show Peak Hold**, under the
   sliders button in the top bar. Full screen never shows them,
@@ -105,6 +108,8 @@ actually does to the sound.
 ![The spectrum full screen](docs/fullscreen.png)
 
 ![Curve view with 31 bands](docs/curve.png)
+
+![Curve view with left and right reflected](docs/reflected.png)
 
 ![Waterfall view](docs/waterfall.png)
 

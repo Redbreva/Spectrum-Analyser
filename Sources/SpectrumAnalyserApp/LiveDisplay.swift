@@ -41,7 +41,8 @@ final class LiveDisplay {
     static let waterfallLiftEnds = (low: waterfallLift * Float(log2(FrequencyAxis.low / 1000)), high: waterfallLift * Float(log2(FrequencyAxis.high / 1000)))
 
     /// The curve as it was at even steps back in time, newest first, with every other point left out.
-    private(set) var trail: [[Float]] = []
+    /// One for each side: both channels together, or left and then right.
+    private(set) var trail: [[[Float]]] = []
     /// How far towards the next step time has moved on, so that the trail glides.
     var trailFraction: Float { Float(trailClock) }
     static let trailLength = 32, trailStepsPerSecond = 12.0
@@ -54,6 +55,8 @@ final class LiveDisplay {
     private var perOctave = 3
     private var byNote = false
     private var lastView: SpectrumView?
+    /// 2 when left and right are drawn separately. Levels are then left's bands followed by right's.
+    private(set) var sides = 1
     private var values: [Float] = []
     private var row: [Float] = []
     private var rowClock = 0.0
@@ -76,6 +79,7 @@ final class LiveDisplay {
             if model.perOctave != perOctave || notes != byNote || model.view != lastView { bands = notes ? .notes : .perOctave(model.perOctave) }
         }
 
+        if sides != (model.isReflected ? 2 : 1) { sides = model.isReflected ? 2 : 1; trail = [] }
         perOctave = model.perOctave
         byNote = notes
         lastView = model.view
@@ -83,7 +87,7 @@ final class LiveDisplay {
         // When nothing is connected, let everything fall gently to rest.
         let live = isLive, needsSpectrum = model.view != .meters
         if needsSpectrum {
-            if live { analyser.capture(engine, EQ_HISTORY_OUTPUT) }
+            if live { analyser.capture(engine, EQ_HISTORY_OUTPUT, apart: sides == 2) }
             measure(bands, live)
             output.update(values, dt: dt)
             loudestOutput.follow(output.level, dt)
@@ -93,7 +97,7 @@ final class LiveDisplay {
             trailClock += dt * Self.trailStepsPerSecond
             if trailClock >= 1 {
                 trailClock = trailClock.truncatingRemainder(dividingBy: 1)
-                trail.insert(stride(from: 0, to: output.level.count, by: 2).map { output.level[$0] }, at: 0)
+                trail.insert((0..<sides).map { s in stride(from: 0, to: bands.count, by: 2).map { output.level[s * bands.count + $0] } }, at: 0)
                 if trail.count > Self.trailLength { trail.removeLast() }
             }
         } else if !trail.isEmpty { trail = [] }
@@ -113,7 +117,7 @@ final class LiveDisplay {
         }
 
         if showsOriginal && needsSpectrum && model.view != .waterfall {
-            if live { analyser.capture(engine, EQ_HISTORY_INPUT) }
+            if live { analyser.capture(engine, EQ_HISTORY_INPUT, apart: sides == 2) }
             measure(bands, live)
             original.update(values, dt: dt)
             loudestShown.follow(output.level + original.level, dt)
@@ -145,15 +149,15 @@ final class LiveDisplay {
 
     private func measure(_ b: SpectrumAnalyser.Bands, _ live: Bool) {
         if live { analyser.measure(b, into: &values) }
-        else { values = [Float](repeating: SpectrumAnalyser.floorDB, count: b.count) }
+        else { values = [Float](repeating: SpectrumAnalyser.floorDB, count: b.count * sides) }
     }
 
     /// Output level at a frequency, for the pointer readout.
-    func level(at frequency: Double) -> Float? {
-        guard output.level.count == bands.count else { return nil }
+    func level(at frequency: Double, side: Int) -> Float? {
+        guard side < sides, output.level.count == bands.count * sides else { return nil }
         var best = 0
         for i in 0..<bands.count where abs(log2(bands.centre[i] / frequency)) < abs(log2(bands.centre[best] / frequency)) { best = i }
-        return output.level[best]
+        return output.level[side * bands.count + best]
     }
 }
 
