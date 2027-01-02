@@ -55,7 +55,7 @@ actually does to the sound.
   frequencies are lifted a little (1.5 dB per octave), so read levels from the bars, not from here. To have
   time run downwards, with frequencies in line with the sliders, use the sliders button in the top bar or
   View › Waterfall Direction.
-- **Curve** shows the finest detail, in the same colours, with the last two and a half seconds drifting away
+- **Curve** shows the finest detail, in the same colours, with the last four seconds drifting away
   behind it. Each note stays above its own frequency, so a held note makes a ridge and a beat makes a row of
   hills. Read levels from the bright curve at the front: the ones behind are raised to look further away. For
   the front curve alone, turn off **Show Trail**, under the sliders button in the top bar.

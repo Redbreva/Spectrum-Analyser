@@ -356,12 +356,13 @@ final class SpectrumRenderer {
 
             /// One curve, solid down to its own baseline so that it hides what is behind it. Away runs from
             /// 0 for now to 1 for the oldest, which is further back: higher, smaller and fainter. It goes
-            /// straight back, so that a held note is a ridge above its own frequency.
+            /// straight back, so that a held note is a ridge above its own frequency. By the end it has risen
+            /// most of the way and shrunk to about what is left, so that even the loudest fits under the top.
             func curve(_ levels: [Float], every: Int, away: Float, side: Int) {
-                let far: Float = 0.8, near = 1 / (1 + far * away), back = (1 - near) * (1 + far) / far
-                let isNow = away == 0, fade = isNow ? 1 : (1 - away) * 0.75
+                let far: Float = 1.9, near = 1 / (1 + far * away), back = (1 - near) * (1 + far) / far
+                let isNow = away == 0, fade = isNow ? 1 : pow(1 - away, 0.6) * 0.75
                 curves[side].append((levels, Curve(
-                    size: [Float(size.width), Float(size.height)], origin: [Float(p.minX), Float(base(0) - tall * 0.48 * CGFloat(back))],
+                    size: [Float(size.width), Float(size.height)], origin: [Float(p.minX), Float(base(0) - tall * 0.7 * CGFloat(back))],
                     step: Float(p.width) * Float(every) / Float(b.count - 1), tall: Float(tall) * near, ceiling: Float(p.minY),
                     bottomDB: LiveDisplay.bottomDB, spanDB: Float(span), reach: reach, pitchStep: 1 / Float(levels.count - 1), last: UInt32(levels.count - 1),
                     fillTop: isNow ? 0.62 : 0.30 * fade, fillFoot: isNow ? 0.10 : 0, fade: fade, pale: isNow ? 0.35 : 0,

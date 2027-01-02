@@ -45,7 +45,7 @@ final class LiveDisplay {
     private(set) var trail: [[[Float]]] = []
     /// How far towards the next step time has moved on, so that the trail glides.
     var trailFraction: Float { Float(trailClock) }
-    static let trailLength = 32, trailStepsPerSecond = 12.0
+    static let trailLength = 48, trailStepsPerSecond = 12.0
     private var trailClock = 0.0
 
     private unowned let model: AppModel
