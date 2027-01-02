@@ -37,6 +37,7 @@ install, and no third-party code.
 | Do that to the picture but not the sound | The speaker button beside **Vocals**; it turns into an eye |
 | Change the view | ⌘1 Bars, ⌘2 Curve, ⌘3 Waterfall, ⌘4 VU Meters |
 | Fill the screen with just the spectrum | The arrows button at the right of the top bar, or ⇧⌘F; the same again, or Esc, to go back |
+| See left and right separately | **Reflect Left and Right** under the sliders button, or ⇧⌘R (bars and curve) |
 | Show where the notes are | The piano button in the top bar, or ⇧⌘N |
 | Read a frequency, note and level | Point at the spectrum |
 | Leave the Mac's sound alone | The power button, or ⇧⌘P |
